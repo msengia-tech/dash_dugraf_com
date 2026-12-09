@@ -234,16 +234,17 @@ def main() -> int:
     if a.colunas:
         with _conectar_oracle() as conn:
             cur = conn.cursor()
-            cur.execute(
-                "SELECT column_name FROM all_tab_columns WHERE table_name = :t "
-                "AND owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA') ORDER BY column_id",
-                t=a.colunas.upper(),
-            )
-            nomes = [r[0] for r in cur.fetchall()]
-        saida = PASTA / f"colunas_{a.colunas.upper()}.txt"
-        saida.write_text("\n".join(nomes), encoding="utf-8")
-        print(", ".join(nomes))
-        log.info("%s colunas de %s salvas em %s", len(nomes), a.colunas.upper(), saida)
+            for tabela in [t.strip().upper() for t in a.colunas.split(",") if t.strip()]:
+                cur.execute(
+                    "SELECT column_name FROM all_tab_columns WHERE table_name = :t "
+                    "AND owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA') ORDER BY column_id",
+                    t=tabela,
+                )
+                nomes = [r[0] for r in cur.fetchall()]
+                saida = PASTA / f"colunas_{tabela}.txt"
+                saida.write_text("\n".join(nomes), encoding="utf-8")
+                print(f"\n{tabela}: " + ", ".join(nomes))
+                log.info("%s colunas de %s salvas em %s", len(nomes), tabela, saida)
         return 0
 
     if a.diagnostico:
