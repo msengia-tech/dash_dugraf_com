@@ -17,9 +17,25 @@ def login_ativo() -> bool:
     return tem_segredo("auth")
 
 
+def _visoes_do_email(email: str) -> list[str] | None:
+    regras = {k.lower(): v for k, v in st.secrets.get("acesso", {}).items()}
+    origens = regras.get(email.lower())
+    return [str(o).upper() for o in origens] if origens is not None else None
+
+
 def origens_permitidas() -> list[str]:
     if not login_ativo():
-        return TODAS
+        # App privado do Streamlit Cloud: o próprio Streamlit já pede login
+        # e informa o e-mail de quem está vendo. Se houver [acesso], aplica as visões.
+        email = (st.user.get("email") or "").lower() if tem_segredo("acesso") else ""
+        if not email or email.startswith("test@"):
+            return TODAS
+        visoes = _visoes_do_email(email)
+        if visoes is None:
+            st.error(f"O e-mail {email} ainda não tem acesso a este painel. Peça liberação ao Martinho.")
+            st.stop()
+        st.sidebar.caption(f"Conectado como {email}")
+        return visoes
 
     if not st.user.get("is_logged_in", False):
         st.info("Entre com sua conta Google da Dugraf para ver o painel.")
@@ -27,8 +43,7 @@ def origens_permitidas() -> list[str]:
         st.stop()
 
     email = (st.user.get("email") or "").lower()
-    regras = {k.lower(): v for k, v in st.secrets.get("acesso", {}).items()}
-    origens = regras.get(email)
+    origens = _visoes_do_email(email)
     if origens is None:
         st.error(f"O e-mail {email} ainda não tem acesso a este painel. Peça liberação ao Martinho.")
         st.button("Sair", on_click=st.logout)
@@ -37,4 +52,4 @@ def origens_permitidas() -> list[str]:
     with st.sidebar:
         st.caption(f"Conectado como {email}")
         st.button("Sair", on_click=st.logout)
-    return [o.upper() for o in origens]
+    return origens
