@@ -21,9 +21,12 @@ def get_engine():
     """
     db = st.secrets["database"]
     senha = quote_plus(str(db["password"]).strip())
+    # aceita o host colado "sujo" (com postgresql://, usuário@, :5432/neondb, ?sslmode...)
+    host = str(db["host"]).strip().split("://")[-1].split("@")[-1].split("/")[0].split("?")[0].split(":")[0]
+    banco = str(db.get("database", "neondb")).strip().split("/")[-1].split("?")[0].split(":")[0] or "neondb"
     url = (
-        f"postgresql+psycopg2://{db['user']}:{senha}@{db['host']}:"
-        f"{int(db.get('port', 5432))}/{db['database']}"
+        f"postgresql+psycopg2://{str(db['user']).strip()}:{senha}@{host}:"
+        f"{int(db.get('port', 5432))}/{banco}"
         f"?sslmode={db.get('sslmode', 'require')}"  # Neon exige conexão segura
     )
     return _engine(url)
