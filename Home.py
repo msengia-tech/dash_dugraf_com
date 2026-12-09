@@ -50,6 +50,12 @@ usd, usd_ant = calcular_faturado(df_p2, "valor_usd"), calcular_faturado(df_p1, "
 c5.metric("Faturado US$ vs período anterior", fmt_currency(usd, "USD"),
           fmt_percent(calcular_variacao_perc(usd, usd_ant)))
 
+if media_ptax is not None:
+    with st.expander("Ver PTAX venda dia a dia do período"):
+        st.dataframe(dias.sort_values("data", ascending=False), hide_index=True,
+                     column_config={"data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
+                                    "usd_brl": st.column_config.NumberColumn("PTAX venda", format="%.4f")})
+
 if f.get("aviso_pedidos"):
     st.caption("Pedidos colocados ainda não aparecem: o painel não conseguiu ler a tabela de pedidos "
                f"(rode a carga e o GRANT do passo a passo). Detalhe: `{f['aviso_pedidos']}`")
