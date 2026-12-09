@@ -57,11 +57,6 @@ FROM fato_vendas;
 
 -- Usuário que o Streamlit usa: só consegue LER.
 -- Troque a senha abaixo antes de rodar (e guarde-a: vai nos Secrets do Streamlit).
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
-    CREATE ROLE painel_leitura LOGIN PASSWORD 'TROQUE_ESTA_SENHA';
-  END IF;
-END $$;
+CREATE ROLE painel_leitura WITH LOGIN PASSWORD 'TROQUE_ESTA_SENHA';
 GRANT USAGE ON SCHEMA public TO painel_leitura;
 GRANT SELECT ON vw_vendas_painel, ajuste_exclusao, log_carga TO painel_leitura;
