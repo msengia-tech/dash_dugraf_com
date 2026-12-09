@@ -4,7 +4,6 @@ import plotly.express as px
 import streamlit as st
 
 from components.pagina import iniciar_pagina
-from data.loaders import carregar_ptax
 from transforms.kpis import calcular_faturado, calcular_variacao_perc, m2_por_familia
 from utils.formats import fmt_currency, fmt_num, fmt_percent
 
@@ -29,16 +28,12 @@ else:
                    f"com data de entrega em {ano}. Foto da última carga.")
     c3.metric("Faturado + Pedidos", fmt_currency(faturado + pedidos, cod))
 
-ptax = carregar_ptax()
-media_ptax = None
-if ptax is not None and not ptax.empty:
-    no_periodo = ptax[(ptax["data"] >= pd.Timestamp(f["ini_p2"])) & (ptax["data"] <= pd.Timestamp(f["fim_p2"]))]
-    if not no_periodo.empty:
-        media_ptax = float(no_periodo["usd_brl"].mean())
-elif df_p2["valor_usd"].sum():
-    media_ptax = float(df_p2["valor_brl"].sum() / df_p2["valor_usd"].sum())
+# Igual à planilha: cada item de NF usa a PTAX venda do dia útil anterior à emissão,
+# e o card é a média simples dessas taxas, linha a linha (só vendas do Brasil).
+linhas = df_p2[(df_p2["origem"] == "BRASIL") & (df_p2["valor_brl"] > 0) & (df_p2["valor_usd"] > 0)]
+media_ptax = float((linhas["valor_brl"] / linhas["valor_usd"]).mean()) if not linhas.empty else None
 c4.metric("PTAX média do período", f"R$ {fmt_num(media_ptax, fmt='#,##0.0000')}" if media_ptax else "-",
-          help="Média simples da PTAX venda diária do Banco Central no período atual.")
+          help="Média da PTAX venda usada em cada item de NF (dia útil anterior à emissão), como na planilha.")
 usd, usd_ant = calcular_faturado(df_p2, "valor_usd"), calcular_faturado(df_p1, "valor_usd")
 c5.metric("Faturado US$ vs período anterior", fmt_currency(usd, "USD"),
           fmt_percent(calcular_variacao_perc(usd, usd_ant)))
