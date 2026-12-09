@@ -52,7 +52,7 @@ LEFT JOIN E085CLI cli ON cli.CodCli = nfv.CodCli
 LEFT JOIN E026RAM ram ON ram.CodRam = cli.CodRam
 LEFT JOIN E006PAI pai ON pai.CodPai = cli.CodPai
 LEFT JOIN E090REP rep ON rep.CodRep = nfv.CodRep
-WHERE ipc.TnsPro IN ('1202','1202A','1202B','1202E','1949B','2202','2202A','2202E','2949B','3202','3949')
+WHERE ipc.TnsPro IN ('1202','1202A','1202B','1202E','1949B','1949C','2202','2202A','2202E','2949B','3202','3949')
   -- só desconta de vendas que entram no faturamento (mesmos filtros de senior_vendas.sql)
   AND tns.VenFat = 'S'
   AND nfv.SitNfv = 2
