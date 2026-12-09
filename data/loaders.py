@@ -1,31 +1,30 @@
 # data/loaders.py
-import streamlit as st
-import pandas as pd
-from sqlalchemy import text
+# Carrega as vendas. Com o banco novo configurado, lê dele;
+# sem ele, usa dados fictícios (data/demo.py) para o painel abrir.
 from pathlib import Path
 
-from .db import get_engine_mexico
+import pandas as pd
+import streamlit as st
+from sqlalchemy import text
 
-# Caminho relativo ao arquivo atual
-BASE_DIR = Path(__file__).resolve().parent.parent
-QUERY_FILE = BASE_DIR / "queries" / "vendas_mexico.sql"
+from .db import get_engine, tem_segredo
+from .demo import gerar_vendas_demo
+from .padronizacao import padronizar
+
+QUERY_VENDAS = Path(__file__).resolve().parent.parent / "queries" / "vendas.sql"
 
 
-def _read_query_file(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+def usando_demo() -> bool:
+    return not tem_segredo("database")
 
 
-@st.cache_data(ttl=3600)
-def carregar_dados_mexico() -> pd.DataFrame:
-    """
-    Carrega o dataset do México usando a query em queries/vendas_mexico.sql.
-    Retorna um DataFrame com a coluna 'emissao' convertida para datetime.
-    """
-    query = _read_query_file(QUERY_FILE)
-    engine = get_engine_mexico()
-    with engine.connect() as conn:
-        df = pd.read_sql_query(text(query), conn, parse_dates=["emissao"])
-    # Pequenas normalizações (exemplo)
-    if "emissao" in df.columns:
-        df["emissao"] = pd.to_datetime(df["emissao"])
-    return df
+@st.cache_data(ttl=3600)  # relê o banco no máximo a cada 1 hora
+def carregar_vendas() -> pd.DataFrame:
+    if usando_demo():
+        df = gerar_vendas_demo()
+    else:
+        query = QUERY_VENDAS.read_text(encoding="utf-8")
+        with get_engine().connect() as conn:
+            df = pd.read_sql_query(text(query), conn)
+    df["emissao"] = pd.to_datetime(df["emissao"])
+    return padronizar(df)

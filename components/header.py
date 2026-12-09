@@ -3,7 +3,7 @@ from pathlib import Path
 import base64
 
 
-def show_header():
+def show_header(titulo: str = "DASHBOARD DUGRAF - COMERCIAL"):
     st.set_page_config(page_title="Dashboard Dugraf", layout="wide")
 
     # Caminho do logo local
@@ -69,7 +69,7 @@ def show_header():
         <div class="single-row-header">
             <!-- Logo embutido em base64 para carregar localmente -->
             <img class="single-row-logo" src="data:image/png;base64,{logo_b64}" alt="Logo" />
-            <h1>DASHBOARD DUGRAF - COMERCIAL</h1>
+            <h1>{titulo}</h1>
         </div>
         """,
         unsafe_allow_html=True,

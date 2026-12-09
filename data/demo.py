@@ -1,0 +1,61 @@
+# data/demo.py
+# Dados FICTÍCIOS para ver o painel funcionando antes do banco novo existir.
+# Nada aqui é dado real da Dugraf: nomes, valores e quantidades são inventados.
+import numpy as np
+import pandas as pd
+
+# (familia, tipo, unidade, m2 por unidade, US$ por m2)
+_PRODUTOS = [
+    ("BLANQUETA", "BCB ADVANCED", "UN", 0.9, 150.0),
+    ("BLANQUETA", "UV PRO III", "UN", 0.8, 170.0),
+    ("BLANQUETA", "METAL PRINT", "UN", 1.1, 140.0),
+    ("PANO", "PANO LIMPEZA ROLO", "RL", 400.0, 1.0),
+    ("PANO", "PANO LIMPEZA FOLHA", "CX", 30.0, 1.4),
+    ("CHAPA", "CHAPA CTP", "UN", 0.6, 9.0),
+    ("QUIMICO", "LAVADOR", "LT", 0.0, 0.0),
+]
+_FILIAIS = {"BRASIL": ["SÃO PAULO", "PORTO ALEGRE", "RECIFE"], "MEXICO": ["CDMX", "MONTERREY"]}
+_SEGMENTOS = ["OFFSET", "DRY OFFSET", "METALGRAFIA", "REVENDA", "NÃO INFORMADO"]
+
+
+def gerar_vendas_demo(seed: int = 7) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    hoje = pd.Timestamp.today().normalize()
+    inicio = pd.Timestamp(hoje.year - 2, 1, 1)
+    dias = pd.date_range(inicio, hoje, freq="D")
+
+    linhas = []
+    for origem, peso in (("BRASIL", 900), ("MEXICO", 350)):
+        clientes = [f"CLIENTE {origem[:2]} {i:03d}" for i in range(1, 61)]
+        reps = [f"REPRESENTANTE {origem[:2]} {i}" for i in range(1, 9)]
+        n = peso * 3
+        for k in range(n):
+            fam, tipo, un, m2_un, usd_m2 = _PRODUTOS[rng.choice(len(_PRODUTOS), p=[.18, .12, .08, .22, .12, .18, .10])]
+            qtde = int(rng.integers(1, 40))
+            m2 = round(qtde * m2_un, 2)
+            if usd_m2:
+                valor_usd = m2 * usd_m2 * rng.uniform(0.85, 1.15)
+            else:
+                valor_usd = qtde * rng.uniform(15, 40)
+            taxa = rng.uniform(4.9, 5.6)
+            linhas.append(
+                {
+                    "origem": origem,
+                    "filial": rng.choice(_FILIAIS[origem]),
+                    "nota_fiscal": f"{origem[:2]}{100000 + k}",
+                    "emissao": dias[int(rng.integers(0, len(dias)))],
+                    # Pareto: poucos clientes concentram a maior parte
+                    "cliente": clientes[min(int(rng.pareto(1.2)), len(clientes) - 1)],
+                    "representante": rng.choice(reps),
+                    "segmento": rng.choice(_SEGMENTOS, p=[.45, .1, .15, .2, .1]),
+                    "familia": fam,
+                    "tipo": tipo,
+                    "produto": f"{tipo} {int(rng.integers(1, 6))}",
+                    "qtde": qtde,
+                    "unidade": un,
+                    "m2": m2,
+                    "valor_usd": round(valor_usd, 2),
+                    "valor_brl": round(valor_usd * taxa, 2),
+                }
+            )
+    return pd.DataFrame(linhas).sort_values("emissao").reset_index(drop=True)
