@@ -54,19 +54,52 @@ def _preparar_oracle():
     return oracledb
 
 
-def ler_senior(data_ini: dt.date) -> pd.DataFrame:
-    oracledb = _preparar_oracle()
+TABELAS_SENIOR = ["E140NFV", "E140IPV", "E001TNS", "E075PRO", "E012FAM",
+                  "E083ORI", "E085CLI", "E026RAM", "E090REP"]
 
-    sql = (PASTA / "senior_vendas.sql").read_text(encoding="utf-8")
-    with oracledb.connect(
+
+def _conectar_oracle():
+    oracledb = _preparar_oracle()
+    conn = oracledb.connect(
         user=os.environ["ORACLE_USUARIO"],
         password=os.environ["ORACLE_SENHA"],
         dsn=os.environ["ORACLE_DSN"],
-    ) as conn:
+    )
+    cur = conn.cursor()
+    esquema = os.environ.get("ORACLE_ESQUEMA", "").strip().upper()
+    if not esquema:
+        # descobre sozinho em qual esquema estão as tabelas do Senior
+        cur.execute("SELECT owner FROM all_tables WHERE table_name = 'E140NFV' ORDER BY owner")
+        donos = [r[0] for r in cur.fetchall()]
+        if donos:
+            esquema = donos[0]
+            log.info("Tabelas do Senior encontradas no esquema %s", esquema)
+    if esquema:
+        cur.execute(f'ALTER SESSION SET CURRENT_SCHEMA = "{esquema}"')
+    return conn
+
+
+def diagnostico() -> None:
+    """Mostra quais tabelas do Senior o seu usuário consegue ler."""
+    with _conectar_oracle() as conn:
         cur = conn.cursor()
-        esquema = os.environ.get("ORACLE_ESQUEMA", "").strip()
-        if esquema:
-            cur.execute(f'ALTER SESSION SET CURRENT_SCHEMA = "{esquema.upper()}"')
+        cur.execute("SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') FROM dual")
+        log.info("Esquema em uso: %s", cur.fetchone()[0])
+        for t in TABELAS_SENIOR:
+            try:
+                cur.execute(f"SELECT COUNT(*) FROM {t} WHERE ROWNUM <= 1")
+                cur.fetchone()
+                log.info("OK      %s", t)
+            except Exception as e:
+                cur.execute("SELECT owner FROM all_tables WHERE table_name = :t", t=t)
+                donos = ", ".join(r[0] for r in cur.fetchall()) or "nenhum visível"
+                log.info("FALHOU  %s  (%s)  esquemas com essa tabela: %s", t, str(e).splitlines()[0], donos)
+
+
+def ler_senior(data_ini: dt.date) -> pd.DataFrame:
+    sql = (PASTA / "senior_vendas.sql").read_text(encoding="utf-8")
+    with _conectar_oracle() as conn:
+        cur = conn.cursor()
         cur.execute(sql, data_ini=data_ini)
         colunas = [c[0].lower() for c in cur.description]
         df = pd.DataFrame(cur.fetchall(), columns=colunas)
@@ -158,7 +191,16 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--desde", help="data inicial AAAA-MM-DD (carga completa)")
     p.add_argument("--teste", action="store_true", help="não grava no banco; salva CSV")
+    p.add_argument("--diagnostico", action="store_true", help="só mostra quais tabelas o usuário enxerga")
     a = p.parse_args()
+
+    if a.diagnostico:
+        try:
+            diagnostico()
+            return 0
+        except Exception:
+            log.exception("O diagnóstico falhou")
+            return 1
 
     inicio = dt.datetime.now(dt.timezone.utc)
     hoje = dt.date.today()
