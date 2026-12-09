@@ -1,13 +1,67 @@
 # Home.py - Visão geral: Brasil x México lado a lado
+import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 from components.pagina import iniciar_pagina
+from data.loaders import carregar_ptax
 from transforms.kpis import calcular_faturado, calcular_variacao_perc, m2_por_familia
 from utils.formats import fmt_currency, fmt_num, fmt_percent
 
-f = iniciar_pagina("DASHBOARD DUGRAF - VISÃO GERAL")
+f = iniciar_pagina("DASHBOARD DUGRAF - VISÃO GERAL", com_pedidos=True)
 df_p1, df_p2, col, cod = f["df_p1"], f["df_p2"], f["col_valor"], f["codigo_moeda"]
+
+# ---------------------------------------------------------------- visão do Comercial
+ano = f["fim_p2"].year
+st.subheader(f"Comercial ({f['moeda']}) - faturado + pedidos colocados")
+faturado = calcular_faturado(df_p2, col)
+ped = f["pedidos"]
+c1, c2, c3, c4, c5 = st.columns(5)
+c1.metric("Faturado", fmt_currency(faturado, cod), help="Período atual escolhido nos filtros.")
+if ped is None:
+    c2.metric("Pedidos colocados", "-")
+    c3.metric("Faturado + Pedidos", "-")
+else:
+    ped_ano = ped[ped["data_entrega"].dt.year == ano]
+    pedidos = calcular_faturado(ped_ano, col)
+    c2.metric(f"Pedidos colocados (entrega {ano})", fmt_currency(pedidos, cod),
+              help="Pedidos em aberto (situação 1 ou 2, finalidade 1), valor líquido do item, "
+                   f"com data de entrega em {ano}. Foto da última carga.")
+    c3.metric("Faturado + Pedidos", fmt_currency(faturado + pedidos, cod))
+
+ptax = carregar_ptax()
+media_ptax = None
+if ptax is not None and not ptax.empty:
+    no_periodo = ptax[(ptax["data"] >= pd.Timestamp(f["ini_p2"])) & (ptax["data"] <= pd.Timestamp(f["fim_p2"]))]
+    if not no_periodo.empty:
+        media_ptax = float(no_periodo["usd_brl"].mean())
+elif df_p2["valor_usd"].sum():
+    media_ptax = float(df_p2["valor_brl"].sum() / df_p2["valor_usd"].sum())
+c4.metric("PTAX média do período", f"R$ {fmt_num(media_ptax, fmt='#,##0.0000')}" if media_ptax else "-",
+          help="Média simples da PTAX venda diária do Banco Central no período atual.")
+usd, usd_ant = calcular_faturado(df_p2, "valor_usd"), calcular_faturado(df_p1, "valor_usd")
+c5.metric("Faturado US$ vs período anterior", fmt_currency(usd, "USD"),
+          fmt_percent(calcular_variacao_perc(usd, usd_ant)))
+
+if f.get("aviso_pedidos"):
+    st.caption("Pedidos colocados ainda não aparecem: o painel não conseguiu ler a tabela de pedidos "
+               f"(rode a carga e o GRANT do passo a passo). Detalhe: `{f['aviso_pedidos']}`")
+elif ped is not None and not ped.empty:
+    atualizado = pd.to_datetime(ped["carregado_em"]).max()
+    if pd.notna(atualizado):
+        if atualizado.tzinfo is not None:
+            atualizado = atualizado.tz_convert("America/Sao_Paulo")
+        st.caption(f"Carteira de pedidos atualizada em {atualizado:%d/%m/%Y %H:%M}.")
+    with st.expander(f"Ver pedidos colocados com entrega em {ano}"):
+        tabela = (ped[ped["data_entrega"].dt.year == ano]
+                  .groupby(["visao", "nro_pedido", "cliente", "emissao_pedido", "data_entrega"], as_index=False)[col].sum()
+                  .sort_values("data_entrega"))
+        st.dataframe(tabela, hide_index=True, width="stretch",
+                     column_config={"emissao_pedido": st.column_config.DateColumn("Emissão", format="DD/MM/YYYY"),
+                                    "data_entrega": st.column_config.DateColumn("Entrega", format="DD/MM/YYYY"),
+                                    col: st.column_config.NumberColumn(f["moeda"], format="%.2f")})
+
+st.markdown("---")
 
 st.subheader(f"Faturamento ({f['moeda']}) - período atual vs anterior")
 visoes = sorted(set(df_p2["visao"]) | set(df_p1["visao"]))

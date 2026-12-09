@@ -24,17 +24,26 @@ def _multi(df: pd.DataFrame, coluna: str, rotulo: str) -> list[str]:
     return st.sidebar.multiselect(rotulo, opcoes, placeholder="Todos")
 
 
-def filtros_sidebar(df: pd.DataFrame, origens_permitidas: list[str]) -> dict:
-    """Mostra os filtros e devolve df_p1 (período anterior), df_p2 (atual) e as escolhas."""
+def filtros_sidebar(df: pd.DataFrame, origens_permitidas: list[str], df_ped: pd.DataFrame | None = None) -> dict:
+    """Mostra os filtros e devolve df_p1 (período anterior), df_p2 (atual) e as escolhas.
+    Se vier a carteira de pedidos (df_ped), aplica nela os mesmos filtros (menos as datas)."""
     st.sidebar.header("Filtros")
+    ped = df_ped
+
+    def _aplicar(tabela, coluna, valores):
+        if tabela is None or coluna not in tabela.columns:
+            return tabela
+        return tabela[tabela[coluna].isin(valores)]
 
     df = df[df["visao"].isin(origens_permitidas)]
+    ped = _aplicar(ped, "visao", origens_permitidas)
     if len(origens_permitidas) > 1:
         visoes = st.sidebar.multiselect(
             "Visão", origens_permitidas, default=origens_permitidas,
             help="LATAM = faturado pelo Brasil para clientes de fora do país.",
         )
         df = df[df["visao"].isin(visoes or origens_permitidas)]
+        ped = _aplicar(ped, "visao", visoes or origens_permitidas)
 
     moeda = st.sidebar.radio("Moeda", list(MOEDAS), horizontal=True)
 
@@ -60,10 +69,14 @@ def filtros_sidebar(df: pd.DataFrame, origens_permitidas: list[str]) -> dict:
         escolha = _multi(df, coluna, rotulo)
         if escolha:
             df = df[df[coluna].isin(escolha)]
+            ped = _aplicar(ped, coluna, escolha)
 
     return {
         "df_p1": filtrar_por_periodo(df, "emissao", ini_p1, fim_p1),
         "df_p2": filtrar_por_periodo(df, "emissao", ini_p2, fim_p2),
+        "pedidos": ped,
+        "ini_p2": ini_p2,
+        "fim_p2": fim_p2,
         "moeda": moeda,
         "col_valor": MOEDAS[moeda],
         "codigo_moeda": "USD" if moeda == "US$" else "BRL",

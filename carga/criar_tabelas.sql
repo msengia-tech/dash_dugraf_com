@@ -59,4 +59,6 @@ FROM fato_vendas;
 -- Troque a senha abaixo antes de rodar (e guarde-a: vai nos Secrets do Streamlit).
 CREATE ROLE painel_leitura WITH LOGIN PASSWORD 'TROQUE_ESTA_SENHA';
 GRANT USAGE ON SCHEMA public TO painel_leitura;
-GRANT SELECT ON vw_vendas_painel, ajuste_exclusao, log_carga TO painel_leitura;
+GRANT SELECT ON vw_vendas_painel, ajuste_exclusao, log_carga, taxa_cambio TO painel_leitura;
+-- fato_pedidos é criada pela carga; depois da 1ª carga com pedidos rode:
+-- GRANT SELECT ON fato_pedidos TO painel_leitura;

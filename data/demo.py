@@ -65,3 +65,27 @@ def gerar_vendas_demo(seed: int = 7) -> pd.DataFrame:
                 }
             )
     return pd.DataFrame(linhas).sort_values("emissao").reset_index(drop=True)
+
+
+def gerar_pedidos_demo(seed: int = 11) -> pd.DataFrame:
+    """Carteira de pedidos FICTÍCIA, com as mesmas colunas de fato_pedidos."""
+    rng = np.random.default_rng(seed)
+    hoje = pd.Timestamp.today().normalize()
+    linhas = []
+    for k in range(80):
+        fam, tipo, un, m2_un, usd_m2 = _PRODUTOS[rng.choice(len(_PRODUTOS))]
+        qtde = int(rng.integers(1, 40))
+        usd = round(qtde * max(m2_un * usd_m2, 20.0), 2)
+        pais = rng.choice(_PAISES_LATAM) if rng.random() < 0.15 else "BRASIL"
+        linhas.append({
+            "origem": "BRASIL", "nro_pedido": f"{k % 2 + 1}-{9000 + k}",
+            "filial": rng.choice(_FILIAIS["BRASIL"]),
+            "emissao_pedido": hoje - pd.Timedelta(days=int(rng.integers(0, 30))),
+            "data_entrega": hoje + pd.Timedelta(days=int(rng.integers(1, 60))),
+            "sit_pedido": 1, "cliente": f"CLIENTE BR {int(rng.integers(1, 61)):03d}",
+            "pais_cliente": pais, "representante": f"REPRESENTANTE BR {int(rng.integers(1, 9))}",
+            "segmento": rng.choice(_SEGMENTOS), "familia": fam, "tipo": tipo,
+            "produto": f"{tipo} {un}", "qtde": qtde, "m2": round(qtde * m2_un, 2),
+            "valor_usd": usd, "valor_brl": round(usd * 5.4, 2), "carregado_em": hoje,
+        })
+    return pd.DataFrame(linhas)

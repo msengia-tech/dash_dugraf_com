@@ -5,10 +5,10 @@ import streamlit as st
 from auth.acesso import origens_permitidas
 from components.filtros import filtros_sidebar
 from components.header import show_header
-from data.loaders import carregar_vendas, usando_demo
+from data.loaders import carregar_pedidos, carregar_vendas, usando_demo
 
 
-def iniciar_pagina(titulo: str) -> dict:
+def iniciar_pagina(titulo: str, com_pedidos: bool = False) -> dict:
     show_header(titulo)
     st.logo("assets/logo_dugraf_branco.png", size="large")
 
@@ -34,6 +34,8 @@ def iniciar_pagina(titulo: str) -> dict:
         dica = next((d for k, d in dicas.items() if k in motivo.lower()), "confira os dados em Settings → Secrets.")
         st.error(f"Não consegui ler o banco do painel: {dica}\n\nDetalhe técnico: `{motivo}`")
         st.stop()
-    f = filtros_sidebar(df, origens)
+    ped, aviso_ped = carregar_pedidos() if com_pedidos else (None, None)
+    f = filtros_sidebar(df, origens, ped)
+    f["aviso_pedidos"] = aviso_ped
     f["origens"] = origens
     return f
