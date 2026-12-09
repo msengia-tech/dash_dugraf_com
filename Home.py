@@ -30,7 +30,9 @@ else:
 
 # Igual à planilha: cada item de NF usa a PTAX venda do dia útil anterior à emissão,
 # e o card é a média simples dessas taxas, linha a linha (só vendas do Brasil).
-linhas = df_p2[(df_p2["origem"] == "BRASIL") & (df_p2["valor_brl"] > 0) & (df_p2["valor_usd"] > 0)]
+# Itens devolvidos/cancelados por inteiro (venda + devolução somam zero) ficam fora, como na planilha.
+liquido = df_p2.groupby(["nota_fiscal", "produto"])["valor_brl"].transform("sum")
+linhas = df_p2[(df_p2["origem"] == "BRASIL") & (df_p2["valor_brl"] > 0) & (df_p2["valor_usd"] > 0) & (liquido > 0.01)]
 media_ptax = float((linhas["valor_brl"] / linhas["valor_usd"]).mean()) if not linhas.empty else None
 c4.metric("PTAX média do período", f"R$ {fmt_num(media_ptax, fmt='#,##0.0000')}" if media_ptax else "-",
           help="Média da PTAX venda usada em cada item de NF (dia útil anterior à emissão), como na planilha.")
