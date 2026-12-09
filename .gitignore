@@ -32,3 +32,9 @@ dist/
 
 # Ignora arquivo temporário do VSCode
 .vscode/
+
+# Carga local (senhas e saídas ficam só no PC)
+carga/.env
+carga/*.log
+carga/teste_carga_*.csv
+carga/venv/

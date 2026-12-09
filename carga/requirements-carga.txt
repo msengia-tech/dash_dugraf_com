@@ -1,0 +1,6 @@
+oracledb
+psycopg2-binary
+sqlalchemy
+pandas
+python-dotenv
+requests

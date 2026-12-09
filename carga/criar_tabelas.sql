@@ -1,0 +1,67 @@
+-- Rode UMA vez no banco do painel (Neon > SQL Editor > colar > Run).
+-- Cria as tabelas, a visão que o painel lê e o usuário só-leitura do Streamlit.
+
+CREATE TABLE IF NOT EXISTS fato_vendas (
+    origem         text        NOT NULL,   -- BRASIL / MEXICO (quem fatura)
+    sistema_fonte  text        NOT NULL,   -- SENIOR / SII / MXAPP / JETACCESS
+    chave_item     text        NOT NULL,   -- identifica o item da NF na fonte
+    filial         text,
+    nota_fiscal    text        NOT NULL,
+    emissao        date        NOT NULL,
+    cliente        text,
+    pais_cliente   text,
+    representante  text,
+    segmento       text,
+    familia        text,
+    tipo           text,
+    produto        text,
+    qtde           numeric,
+    unidade        text,
+    m2             numeric,
+    valor_brl      numeric,
+    valor_usd      numeric,
+    taxa_usd       numeric,
+    carregado_em   timestamptz DEFAULT now(),
+    PRIMARY KEY (sistema_fonte, chave_item)
+);
+CREATE INDEX IF NOT EXISTS ix_fato_vendas_emissao ON fato_vendas (emissao);
+
+CREATE TABLE IF NOT EXISTS taxa_cambio (
+    data     date PRIMARY KEY,
+    usd_brl  numeric NOT NULL           -- PTAX venda (Banco Central)
+);
+
+-- NFs ou clientes que o painel deve ignorar (antes ficavam escritos no código)
+CREATE TABLE IF NOT EXISTS ajuste_exclusao (
+    id           serial PRIMARY KEY,
+    origem       text,
+    nota_fiscal  text,                  -- vazio = exclui o cliente inteiro
+    cliente      text,
+    motivo       text,
+    criado_em    timestamptz DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS log_carga (
+    id          serial PRIMARY KEY,
+    fonte       text,
+    data_ini    date,
+    linhas      integer,
+    inicio      timestamptz,
+    fim         timestamptz DEFAULT now()
+);
+
+CREATE OR REPLACE VIEW vw_vendas_painel AS
+SELECT origem, filial, nota_fiscal, emissao, cliente, pais_cliente, representante,
+       segmento, familia, tipo, produto, qtde, unidade, m2, valor_usd, valor_brl
+FROM fato_vendas;
+
+-- Usuário que o Streamlit usa: só consegue LER.
+-- Troque a senha abaixo antes de rodar (e guarde-a: vai nos Secrets do Streamlit).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    CREATE ROLE painel_leitura LOGIN PASSWORD 'TROQUE_ESTA_SENHA';
+  END IF;
+END $$;
+GRANT USAGE ON SCHEMA public TO painel_leitura;
+GRANT SELECT ON vw_vendas_painel, ajuste_exclusao, log_carga TO painel_leitura;

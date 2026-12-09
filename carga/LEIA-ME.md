@@ -1,0 +1,84 @@
+# Carga automática: Senior → banco do painel
+
+Este programa roda **no seu PC** (Windows), com **o seu usuário do Oracle**, às 11h50 e às 17h30.
+Ele lê as vendas no Senior e copia para o banco do painel (Neon). O Streamlit só lê o Neon.
+
+Suas senhas ficam no arquivo `C:\dugraf_carga\.env`, que **não sai do seu PC**.
+
+---
+
+## 1. Instalar o Python (uma vez)
+
+1. Baixe o Python 3.12 em <https://www.python.org/downloads/windows/>.
+2. Na primeira tela do instalador, **marque "Add python.exe to PATH"** e clique em *Install Now*.
+
+## 2. Copiar os arquivos (uma vez)
+
+1. Baixe o ZIP: <https://github.com/msengia-tech/dash_dugraf_com/archive/refs/heads/painel-unificado.zip>
+2. Abra o ZIP, entre na pasta `carga` e copie **todo o conteúdo** para `C:\dugraf_carga`.
+
+## 3. Preparar o programa (uma vez)
+
+Abra o **Prompt de Comando** (tecla Windows, digite `cmd`, Enter) e rode, uma linha por vez:
+
+```
+cd C:\dugraf_carga
+py -m venv venv
+venv\Scripts\pip install -r requirements-carga.txt
+```
+
+## 4. Preencher as senhas (uma vez)
+
+1. Em `C:\dugraf_carga`, copie `.env.exemplo` e renomeie a cópia para `.env`.
+2. Abra o `.env` no Bloco de Notas e preencha:
+   - `ORACLE_USUARIO`, `ORACLE_SENHA`: seu usuário do Senior.
+   - `ORACLE_DSN`: o mesmo servidor/serviço que você usa no DBeaver (ex.: `192.168.0.10:1521/SENIOR`).
+   - `PAINEL_URL`: no Neon, botão **Connect**, copie a *connection string* (começa com `postgresql://`).
+3. Salve e feche.
+
+## 5. Testar sem gravar nada
+
+```
+cd C:\dugraf_carga
+rodar_carga.bat --teste
+```
+
+Isso cria um arquivo `teste_carga_AAAAMMDD.csv`. Abra no Excel e confira com o que você conhece:
+faturamento do mês, NFs, famílias, clientes de fora como LATAM.
+
+## 6. Criar as tabelas no banco do painel (uma vez)
+
+1. No Neon, abra **SQL Editor**.
+2. Abra `criar_tabelas.sql` no Bloco de Notas, **troque `TROQUE_ESTA_SENHA`** por uma senha nova, copie tudo, cole no SQL Editor e clique em **Run**.
+3. Essa senha nova (do `painel_leitura`) é a que vai nos Secrets do Streamlit, e não a sua.
+
+## 7. Primeira carga completa (uma vez)
+
+```
+rodar_carga.bat --desde 2025-01-01
+```
+
+Depois disso, cada carga relê só os últimos 60 dias.
+
+## 8. Agendar 11h50 e 17h30 (uma vez)
+
+No Prompt de Comando:
+
+```
+schtasks /Create /TN "Dugraf Carga 11h50" /TR "C:\dugraf_carga\rodar_carga.bat" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 11:50
+schtasks /Create /TN "Dugraf Carga 17h30" /TR "C:\dugraf_carga\rodar_carga.bat" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 17:30
+```
+
+Para conferir ou apagar depois: abra o **Agendador de Tarefas** do Windows.
+
+## 9. Ligar o painel no banco
+
+**Antes**, feche a porta: o link do Streamlit é aberto para qualquer pessoa. Ative o login Google (bloco `[auth]` e `[acesso]` dos Secrets) ou, em **Settings → Sharing**, deixe o app só para e-mails convidados. Só depois coloque os dados reais.
+
+No Streamlit Cloud: app → **⋮ → Settings → Secrets**. Cole o bloco `[database]` de
+`.streamlit/secrets.toml.example`, com o host do Neon e a senha do `painel_leitura`. Salve.
+O aviso amarelo de "dados fictícios" some e o painel passa a mostrar os números reais.
+
+---
+
+**Se algo der errado**, abra `C:\dugraf_carga\carga.log`. A última linha diz o que falhou.

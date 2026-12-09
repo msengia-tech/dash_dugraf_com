@@ -1,0 +1,169 @@
+"""
+Carga das vendas do Senior (Oracle) para o banco do painel (PostgreSQL / Neon).
+
+Roda no PC do Martinho, com o usuário dele do Oracle, 2x por dia (Agendador do Windows).
+As senhas ficam no arquivo .env ao lado deste script, que nunca vai para o GitHub.
+
+Uso:
+    python carga_senior.py              -> relê os últimos DIAS_RELEITURA dias (padrão 60)
+    python carga_senior.py --desde 2025-01-01   -> carga completa a partir de uma data
+    python carga_senior.py --teste      -> só lê o Oracle e salva um CSV, sem gravar no banco
+"""
+import argparse
+import datetime as dt
+import logging
+import os
+import sys
+from pathlib import Path
+
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+
+PASTA = Path(__file__).resolve().parent
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+    handlers=[logging.FileHandler(PASTA / "carga.log", encoding="utf-8"), logging.StreamHandler()],
+)
+log = logging.getLogger("carga")
+
+COLUNAS_FATO = [
+    "origem", "sistema_fonte", "chave_item", "filial", "nota_fiscal", "emissao",
+    "cliente", "pais_cliente", "representante", "segmento", "familia", "tipo",
+    "produto", "qtde", "unidade", "m2", "valor_brl", "valor_usd", "taxa_usd",
+]
+
+
+# ---------------------------------------------------------------- leitura
+def ler_senior(data_ini: dt.date) -> pd.DataFrame:
+    import oracledb  # modo "thin": não precisa instalar o Oracle Client
+
+    sql = (PASTA / "senior_vendas.sql").read_text(encoding="utf-8")
+    with oracledb.connect(
+        user=os.environ["ORACLE_USUARIO"],
+        password=os.environ["ORACLE_SENHA"],
+        dsn=os.environ["ORACLE_DSN"],
+    ) as conn:
+        cur = conn.cursor()
+        esquema = os.environ.get("ORACLE_ESQUEMA", "").strip()
+        if esquema:
+            cur.execute(f'ALTER SESSION SET CURRENT_SCHEMA = "{esquema.upper()}"')
+        cur.execute(sql, data_ini=data_ini)
+        colunas = [c[0].lower() for c in cur.description]
+        df = pd.DataFrame(cur.fetchall(), columns=colunas)
+    log.info("Senior: %s itens lidos desde %s", len(df), data_ini)
+    return df
+
+
+def ler_ptax(data_ini: dt.date, data_fim: dt.date) -> pd.DataFrame:
+    """PTAX venda diária do Banco Central (API pública Olinda)."""
+    url = (
+        "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
+        "CotacaoDolarPeriodo(dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)"
+    )
+    params = {
+        "@dataInicial": f"'{(data_ini - dt.timedelta(days=10)):%m-%d-%Y}'",
+        "@dataFinalCotacao": f"'{data_fim:%m-%d-%Y}'",
+        "$format": "json",
+        "$select": "cotacaoVenda,dataHoraCotacao",
+    }
+    r = requests.get(url, params=params, timeout=60)
+    r.raise_for_status()
+    t = pd.DataFrame(r.json()["value"])
+    t["data"] = pd.to_datetime(t["dataHoraCotacao"]).dt.normalize()
+    t = t.groupby("data", as_index=False)["cotacaoVenda"].last()
+    return t.rename(columns={"cotacaoVenda": "usd_brl"})
+
+
+# ---------------------------------------------------------------- transformação
+def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame(columns=COLUNAS_FATO)
+    df = df.copy()
+    df["emissao"] = pd.to_datetime(df["emissao"]).dt.normalize()
+    for c in ("qtde", "valor_brl", "largura", "comprimento"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
+
+    # m²: se a unidade já é M2, a quantidade É o m²; senão largura x comprimento x qtde
+    unidade = df["unidade"].fillna("").str.upper().str.replace("²", "2").str.strip()
+    df["m2"] = (df["largura"] * df["comprimento"] * df["qtde"]).where(unidade != "M2", df["qtde"])
+
+    # País: cliente do mercado externo (TipMer = E ou UF = EX) vira LATAM no painel
+    externo = df["tipo_mercado"].fillna("").str.upper().eq("E") | df["uf"].fillna("").str.upper().eq("EX")
+    df["pais_cliente"] = "BRASIL"
+    df.loc[externo, "pais_cliente"] = df.loc[externo, "cod_pais"].fillna("EXTERIOR").astype(str)
+
+    # US$: PTAX venda do dia da emissão (ou do último dia útil anterior)
+    df = df.sort_values("emissao")
+    df = pd.merge_asof(df, ptax.sort_values("data"), left_on="emissao", right_on="data", direction="backward")
+    df["taxa_usd"] = df["usd_brl"]
+    df["valor_usd"] = (df["valor_brl"] / df["taxa_usd"]).round(2)
+
+    df["origem"] = "BRASIL"
+    df["sistema_fonte"] = "SENIOR"
+    df["filial"] = "FILIAL " + df["cod_filial"].astype(str)
+    df["nota_fiscal"] = df["cod_filial"].astype(str) + "-" + df["serie_nf"].astype(str).str.strip() + "-" + df["nro_nf"].astype(str)
+    df["chave_item"] = (
+        df["cod_empresa"].astype(str) + "|" + df["nota_fiscal"] + "|" + df["item"].astype(str)
+    )
+    df["emissao"] = df["emissao"].dt.date
+    for c in ("cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade"):
+        df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    return df[COLUNAS_FATO]
+
+
+# ---------------------------------------------------------------- gravação
+def gravar(fato: pd.DataFrame, ptax: pd.DataFrame, data_ini: dt.date, inicio: dt.datetime) -> None:
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(os.environ["PAINEL_URL"], pool_pre_ping=True)
+    with engine.begin() as conn:  # tudo numa transação: ou grava tudo, ou nada
+        conn.execute(
+            text("DELETE FROM fato_vendas WHERE sistema_fonte = 'SENIOR' AND emissao >= :d"),
+            {"d": data_ini},
+        )
+        fato.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+
+        conn.execute(text("DELETE FROM taxa_cambio WHERE data >= :d"), {"d": ptax["data"].min().date()})
+        ptax.assign(data=ptax["data"].dt.date).to_sql("taxa_cambio", conn, if_exists="append", index=False)
+
+        conn.execute(
+            text("INSERT INTO log_carga (fonte, data_ini, linhas, inicio) VALUES ('SENIOR', :d, :n, :i)"),
+            {"d": data_ini, "n": len(fato), "i": inicio},
+        )
+    log.info("Banco do painel: %s itens gravados (desde %s)", len(fato), data_ini)
+
+
+def main() -> int:
+    load_dotenv(PASTA / ".env")
+    p = argparse.ArgumentParser()
+    p.add_argument("--desde", help="data inicial AAAA-MM-DD (carga completa)")
+    p.add_argument("--teste", action="store_true", help="não grava no banco; salva CSV")
+    a = p.parse_args()
+
+    inicio = dt.datetime.now(dt.timezone.utc)
+    hoje = dt.date.today()
+    if a.desde:
+        data_ini = dt.date.fromisoformat(a.desde)
+    else:
+        data_ini = hoje - dt.timedelta(days=int(os.environ.get("DIAS_RELEITURA", 60)))
+
+    try:
+        bruto = ler_senior(data_ini)
+        ptax = ler_ptax(data_ini, hoje)
+        fato = transformar(bruto, ptax)
+        if a.teste:
+            saida = PASTA / f"teste_carga_{hoje:%Y%m%d}.csv"
+            fato.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+            log.info("TESTE: %s linhas salvas em %s (nada foi gravado no banco)", len(fato), saida)
+        else:
+            gravar(fato, ptax, data_ini, inicio)
+        return 0
+    except Exception:
+        log.exception("A carga falhou")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

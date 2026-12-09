@@ -24,5 +24,6 @@ def get_engine():
     url = (
         f"postgresql+psycopg2://{db['user']}:{senha}@{db['host']}:"
         f"{int(db.get('port', 5432))}/{db['database']}"
+        f"?sslmode={db.get('sslmode', 'require')}"  # Neon exige conexão segura
     )
     return create_engine(url, pool_pre_ping=True)
