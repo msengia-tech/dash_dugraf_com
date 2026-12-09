@@ -56,7 +56,7 @@ def _preparar_oracle():
 
 TABELAS_SENIOR = ["E140NFV", "E140IPV", "E001TNS", "E075PRO", "E012FAM",
                   "E083ORI", "E085CLI", "E026RAM", "E090REP", "E006PAI",
-                  "E440NFC", "E440IPC"]
+                  "E440NFC", "E440IPC", "E120PED", "E120IPD", "E031MOE"]
 
 
 def _conectar_oracle():
@@ -104,15 +104,17 @@ def _consultar(conn, arquivo: str, **params) -> pd.DataFrame:
     return pd.DataFrame(cur.fetchall(), columns=colunas)
 
 
-def ler_senior(data_ini: dt.date) -> tuple[pd.DataFrame, pd.DataFrame]:
+def ler_senior(data_ini: dt.date) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Vendas desde data_ini + TODAS as devoluções/estornos (são poucas e podem
     chegar meses depois da venda, por isso relemos todas a cada carga)."""
     with _conectar_oracle() as conn:
         vendas = _consultar(conn, "senior_vendas.sql", data_ini=data_ini)
         devol = _consultar(conn, "senior_devolucoes.sql")
+        pedidos = _consultar(conn, "senior_pedidos.sql")
+    log.info("Senior: %s itens de pedido em aberto", len(pedidos))
     log.info("Senior: %s itens de venda desde %s; %s itens de devolução/estorno",
              len(vendas), data_ini, len(devol))
-    return vendas, devol
+    return vendas, devol, pedidos
 
 
 def ler_ptax(data_ini: dt.date, data_fim: dt.date) -> pd.DataFrame:
@@ -191,8 +193,75 @@ def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
     return df[COLUNAS_FATO]
 
 
+COLUNAS_PEDIDOS = [
+    "origem", "chave_item", "nro_pedido", "filial", "emissao_pedido", "data_entrega", "sit_pedido",
+    "cliente", "pais_cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade",
+    "moeda", "qtde", "qtde_aberta", "m2", "m2_aberto", "valor_brl", "valor_aberto_brl",
+    "valor_usd", "valor_aberto_usd", "taxa_usd",
+]
+
+
+def transformar_pedidos(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame(columns=COLUNAS_PEDIDOS)
+    df = df.copy()
+    for c in ("qtde", "qtde_aberta", "preco_unitario", "valor_item", "largura", "comprimento", "cotacao_pedido"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
+    unidade = df["unidade"].fillna("").str.upper().str.replace("²", "2").str.strip()
+    area_un = (df["largura"] * df["comprimento"]).where(unidade != "M2", 1.0)
+    df["m2"] = area_un * df["qtde"]
+    df["m2_aberto"] = area_un * df["qtde_aberta"]
+
+    externo = df["tipo_mercado"].fillna("").str.upper().eq("E") | df["uf"].fillna("").str.upper().eq("EX")
+    df["pais_cliente"] = "BRASIL"
+    nome_pais = df["nome_pais"].fillna(df["cod_pais"]).fillna("EXTERIOR").astype(str)
+    df.loc[externo, "pais_cliente"] = nome_pais[externo]
+    df["familia"] = df["origem_produto"].fillna("NÃO INFORMADO").astype(str).str.strip().str.split().str[0]
+    df["tipo"] = (df["familia_senior"].fillna("NÃO INFORMADO").astype(str).str.strip()
+                  .str.replace(r"\s+PROD(\s+(M2|UN))?\s*$", "", regex=True))
+
+    # valor do item como está no pedido (VlrLiq), e a parte ainda não faturada
+    proporcao = (df["qtde_aberta"] / df["qtde"]).where(df["qtde"] > 0, 0.0)
+    df["valor_brl"] = df["valor_item"]
+    df["valor_aberto_brl"] = (df["valor_item"] * proporcao).round(2)
+
+    # US$: PTAX do dia útil anterior a hoje (é uma foto da carteira atual)
+    taxa = float(ptax.sort_values("data")["usd_brl"].iloc[-1])
+    df["taxa_usd"] = taxa
+    df["valor_usd"] = (df["valor_brl"] / taxa).round(2)
+    df["valor_aberto_usd"] = (df["valor_aberto_brl"] / taxa).round(2)
+
+    df["origem"] = "BRASIL"
+    df["filial"] = "FILIAL " + df["cod_filial"].astype(str)
+    df["nro_pedido"] = df["cod_filial"].astype(str) + "-" + df["nro_pedido"].astype(str)
+    df["chave_item"] = df["cod_empresa"].astype(str) + "|" + df["nro_pedido"] + "|" + df["item"].astype(str)
+    for c in ("emissao_pedido", "data_entrega"):
+        df[c] = pd.to_datetime(df[c], errors="coerce").dt.date
+    for c in ("cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade", "moeda"):
+        df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    return df[COLUNAS_PEDIDOS]
+
+
 # ---------------------------------------------------------------- gravação
-def gravar(fato: pd.DataFrame, devol: pd.DataFrame, ptax: pd.DataFrame, data_ini: dt.date, inicio: dt.datetime) -> None:
+CRIAR_FATO_PEDIDOS = """
+CREATE TABLE IF NOT EXISTS fato_pedidos (
+    origem text NOT NULL, chave_item text PRIMARY KEY, nro_pedido text, filial text,
+    emissao_pedido date, data_entrega date, sit_pedido integer,
+    cliente text, pais_cliente text, representante text, segmento text,
+    familia text, tipo text, produto text, unidade text, moeda text,
+    qtde numeric, qtde_aberta numeric, m2 numeric, m2_aberto numeric,
+    valor_brl numeric, valor_aberto_brl numeric, valor_usd numeric, valor_aberto_usd numeric,
+    taxa_usd numeric, carregado_em timestamptz DEFAULT now()
+);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    GRANT SELECT ON fato_pedidos TO painel_leitura;
+  END IF;
+END $$;
+"""
+
+def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax: pd.DataFrame,
+           data_ini: dt.date, inicio: dt.datetime) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -210,6 +279,11 @@ def gravar(fato: pd.DataFrame, devol: pd.DataFrame, ptax: pd.DataFrame, data_ini
 
         conn.execute(text("DELETE FROM fato_vendas WHERE sistema_fonte = 'SENIOR_DEV'"))
         devol.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+
+        # carteira de pedidos: foto do momento, troca inteira a cada carga
+        conn.execute(text(CRIAR_FATO_PEDIDOS))
+        conn.execute(text("DELETE FROM fato_pedidos WHERE origem = 'BRASIL'"))
+        pedidos.to_sql("fato_pedidos", conn, if_exists="append", index=False, method="multi", chunksize=2000)
 
         conn.execute(text("DELETE FROM taxa_cambio WHERE data >= :d"), {"d": ptax["data"].min().date()})
         ptax.assign(data=ptax["data"].dt.date).to_sql("taxa_cambio", conn, if_exists="append", index=False)
@@ -263,18 +337,24 @@ def main() -> int:
         data_ini = hoje - dt.timedelta(days=int(os.environ.get("DIAS_RELEITURA", 60)))
 
     try:
-        vendas, devol_bruto = ler_senior(data_ini)
+        vendas, devol_bruto, pedidos_bruto = ler_senior(data_ini)
         ini_ptax = min([data_ini] + ([pd.to_datetime(devol_bruto["emissao"]).min().date()] if len(devol_bruto) else []))
         ptax = ler_ptax(ini_ptax, hoje)
         fato = transformar(vendas, ptax)
         devol = transformar(devol_bruto, ptax)
+        pedidos = transformar_pedidos(pedidos_bruto, ptax)
         if a.teste:
+            saida_p = PASTA / f"teste_pedidos_{hoje:%Y%m%d}.csv"
+            pd.concat([pedidos_bruto.reset_index(drop=True),
+                       pedidos[["valor_aberto_brl", "familia", "tipo", "pais_cliente"]].add_suffix("_calc").reset_index(drop=True)],
+                      axis=1).to_csv(saida_p, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+            log.info("TESTE: %s itens de pedido salvos em %s", len(pedidos), saida_p)
             saida = PASTA / f"teste_carga_{hoje:%Y%m%d}.csv"
             pd.concat([fato, devol]).to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
             log.info("TESTE: %s vendas + %s devoluções salvas em %s (nada foi gravado no banco)",
                      len(fato), len(devol), saida)
         else:
-            gravar(fato, devol, ptax, data_ini, inicio)
+            gravar(fato, devol, pedidos, ptax, data_ini, inicio)
         return 0
     except Exception:
         log.exception("A carga falhou")
