@@ -57,7 +57,8 @@ def grafico_pareto(t, por, top=30):
     fig.update_yaxes(title_text="% acumulado", range=[0, 105], autorange=False,
                      ticksuffix="%", showgrid=False, tickmode="array",
                      tickvals=[0, 20, 40, 60, 80, 100], secondary_y=True)
-    fig.update_layout(xaxis=dict(tickangle=-45), legend=dict(orientation="h"), margin=dict(t=30))
+    fig.update_layout(xaxis=dict(tickangle=-45), legend=dict(orientation="h"), margin=dict(t=30),
+                      template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
 
 
@@ -70,7 +71,7 @@ for aba, por in ((aba_cli, "cliente"), (aba_prod, "produto")):
             continue
         a = (t["classe"] == "A").sum()
         st.caption(f"{a} de {len(t)} {por}s fazem 80% do faturamento (classe A).")
-        st.plotly_chart(grafico_pareto(t, por), width="stretch")
+        st.plotly_chart(grafico_pareto(t, por), width="stretch", theme=None)
 
 st.markdown("---")
 
