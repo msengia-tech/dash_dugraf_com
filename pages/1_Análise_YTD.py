@@ -1,6 +1,6 @@
 # pages/1_Análise_YTD.py - telas do painel antigo (kpi-dugraf), agora com m² por família
 import plotly.express as px
-import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 from components.pagina import iniciar_pagina
@@ -49,15 +49,14 @@ st.subheader(f"Pareto (período atual, {moeda})")
 
 def grafico_pareto(t, por, top=30):
     t = t.head(top)
-    fig = go.Figure()
-    fig.add_bar(x=t[por], y=t[col], name=moeda, marker_color="#2a6fdb")
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_bar(x=t[por], y=t[col], name=moeda, marker_color="#2a6fdb", secondary_y=False)
     fig.add_scatter(x=t[por], y=t["perc_acum"] * 100, name="% acumulado",
-                    yaxis="y2", mode="lines+markers", line_color="#f5a623")
-    fig.update_layout(
-        yaxis=dict(title=moeda),
-        yaxis2=dict(title="% acumulado", overlaying="y", side="right", range=[0, 105]),
-        xaxis=dict(tickangle=-45), legend=dict(orientation="h"), margin=dict(t=30),
-    )
+                    mode="lines+markers", line_color="#f5a623", secondary_y=True)
+    fig.update_yaxes(title_text=moeda, secondary_y=False)
+    fig.update_yaxes(title_text="% acumulado", range=[0, 105], autorange=False,
+                     ticksuffix="%", showgrid=False, secondary_y=True)
+    fig.update_layout(xaxis=dict(tickangle=-45), legend=dict(orientation="h"), margin=dict(t=30))
     return fig
 
 
@@ -79,11 +78,14 @@ mensal = df_p2.assign(mes=df_p2["emissao"].dt.to_period("M").dt.to_timestamp())
 
 st.subheader("Evolução de m² por família (período atual)")
 m2_mes = mensal[mensal["m2"] > 0].groupby(["mes", "familia"], as_index=False)["m2"].sum()
-fig = px.line(m2_mes, x="mes", y="m2", color="familia", markers=True,
-              labels={"mes": "Mês", "m2": "m²", "familia": "Família"})
-fig.update_yaxes(matches=None)
+n_fam = max(m2_mes["familia"].nunique(), 1)
+fig = px.line(m2_mes, x="mes", y="m2", color="familia", facet_row="familia", markers=True,
+              height=220 * n_fam, labels={"mes": "Mês", "m2": "m²", "familia": "Família"})
+fig.update_yaxes(matches=None, title_text="m²")
+fig.for_each_annotation(lambda a: a.update(text=a.text.split("=")[-1]))
+fig.update_layout(showlegend=False)
 st.plotly_chart(fig, width="stretch")
-st.caption("Cada família tem sua própria escala de m²; compare a tendência, não o tamanho entre famílias.")
+st.caption("Cada família tem o seu próprio gráfico e a sua própria escala de m².")
 
 e, d = st.columns(2)
 with e:
