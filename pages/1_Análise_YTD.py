@@ -17,7 +17,7 @@ f = iniciar_pagina("ANÁLISE YTD")
 df_p1, df_p2, col, cod, moeda = f["df_p1"], f["df_p2"], f["col_valor"], f["codigo_moeda"], f["moeda"]
 
 # ---------- KPIs ----------
-st.subheader("KPIs - período atual vs anterior")
+st.subheader(f"KPIs - {f['periodo']} vs {f['periodo_ant'].replace('De', 'de')}")
 c1, c2, c3, c4 = st.columns(4)
 for c, coluna, codigo in ((c1, "valor_usd", "USD"), (c2, "valor_brl", "BRL")):
     atual, ant = calcular_faturado(df_p2, coluna), calcular_faturado(df_p1, coluna)
@@ -44,7 +44,7 @@ else:
 st.markdown("---")
 
 # ---------- Pareto ----------
-st.subheader(f"Pareto (período atual, {moeda})")
+st.subheader(f"Pareto ({moeda}) - {f['periodo']}")
 
 
 def grafico_pareto(t, por, top=30):
@@ -78,7 +78,7 @@ st.markdown("---")
 # ---------- Evolução e composição ----------
 mensal = df_p2.assign(mes=df_p2["emissao"].dt.to_period("M").dt.to_timestamp())
 
-st.subheader("Evolução de m² por família (período atual)")
+st.subheader(f"Evolução de m² por família - {f['periodo']}")
 m2_mes = mensal.groupby(["mes", "familia"], as_index=False)["m2"].sum()
 m2_mes = m2_mes[m2_mes["familia"].isin(m2_mes.groupby("familia")["m2"].sum().loc[lambda s: s > 0].index)]
 n_fam = max(m2_mes["familia"].nunique(), 1)
@@ -92,28 +92,28 @@ st.caption("Cada família tem o seu próprio gráfico e a sua própria escala de
 
 e, d = st.columns(2)
 with e:
-    st.subheader(f"Por filial ({moeda})")
+    st.subheader(f"Por filial ({moeda}) - {f['periodo']}")
     t = df_p2.groupby("filial", as_index=False)[col].sum()
     st.plotly_chart(px.pie(t, names="filial", values=col, hole=0.4), width="stretch")
 with d:
-    st.subheader(f"Por segmento ({moeda})")
+    st.subheader(f"Por segmento ({moeda}) - {f['periodo']}")
     t = df_p2.groupby("segmento", as_index=False)[col].sum()
     st.plotly_chart(px.pie(t, names="segmento", values=col, hole=0.4), width="stretch")
 
-st.subheader(f"Faturamento mensal ({moeda})")
+st.subheader(f"Faturamento mensal ({moeda}) - {f['periodo']}")
 t = mensal.groupby(["mes", "visao"], as_index=False)[col].sum()
 st.plotly_chart(px.bar(t, x="mes", y=col, color="visao",
                        labels={"mes": "Mês", col: moeda, "visao": "Visão"}),
                 width="stretch")
 
-st.subheader(f"Faturamento por representante ({moeda})")
+st.subheader(f"Faturamento por representante ({moeda}) - {f['periodo']}")
 t = df_p2.groupby("representante", as_index=False)[col].sum().sort_values(col)
 st.plotly_chart(px.bar(t, x=col, y="representante", orientation="h",
                        labels={"representante": "", col: moeda}),
                 width="stretch")
 
 st.markdown("---")
-st.subheader("Dados detalhados (período atual)")
+st.subheader(f"Dados detalhados - {f['periodo']}")
 st.dataframe(
     df_p2.sort_values("emissao", ascending=False),
     width="stretch", hide_index=True,

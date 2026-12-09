@@ -75,6 +75,8 @@ def filtros_sidebar(df: pd.DataFrame, origens_permitidas: list[str], df_ped: pd.
         "df_p1": filtrar_por_periodo(df, "emissao", ini_p1, fim_p1),
         "df_p2": filtrar_por_periodo(df, "emissao", ini_p2, fim_p2),
         "pedidos": ped,
+        "periodo": f"De {ini_p2:%d/%m/%y} a {fim_p2:%d/%m/%y}",
+        "periodo_ant": f"De {ini_p1:%d/%m/%y} a {fim_p1:%d/%m/%y}",
         "ini_p2": ini_p2,
         "fim_p2": fim_p2,
         "moeda": moeda,

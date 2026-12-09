@@ -13,7 +13,7 @@ df_p1, df_p2, col, cod = f["df_p1"], f["df_p2"], f["col_valor"], f["codigo_moeda
 
 # ---------------------------------------------------------------- visão do Comercial
 ano = f["fim_p2"].year
-st.subheader(f"Comercial ({f['moeda']}) - faturado + pedidos colocados")
+st.subheader(f"Comercial ({f['moeda']}) - faturado + pedidos colocados - {f['periodo']}")
 faturado = calcular_faturado(df_p2, col)
 ped = f["pedidos"]
 c1, c2, c3, c4, c5 = st.columns(5)
@@ -76,7 +76,7 @@ elif ped is not None and not ped.empty:
 
 st.markdown("---")
 
-st.subheader(f"Faturamento ({f['moeda']}) - período atual vs anterior")
+st.subheader(f"Faturamento ({f['moeda']}) - {f['periodo']} vs {f['periodo_ant'].replace('De', 'de')}")
 visoes = sorted(set(df_p2["visao"]) | set(df_p1["visao"]))
 cols = st.columns(len(visoes) + 1)
 for c, visao in zip(cols, visoes):
@@ -88,7 +88,8 @@ if len(visoes) > 1:
     cols[-1].metric("GRUPO", fmt_currency(atual, cod), fmt_percent(calcular_variacao_perc(atual, ant)))
 
 st.markdown("---")
-st.subheader("m² por família (só se compara dentro da mesma família)")
+st.subheader(f"m² por família - {f['periodo']}")
+st.caption("m² só se compara dentro da mesma família.")
 m2 = (
     df_p2.groupby(["familia", "visao"])["m2"].sum().unstack(fill_value=0)
     .loc[lambda t: t.sum(axis=1) > 0]
@@ -104,14 +105,14 @@ else:
             c.metric(f"{visao}", f"{fmt_num(valor)} m²")
 
 st.markdown("---")
-st.subheader(f"Faturamento mensal por visão ({f['moeda']})")
+st.subheader(f"Faturamento mensal por visão ({f['moeda']}) - {f['periodo']}")
 mensal = df_p2.assign(mes=df_p2["emissao"].dt.to_period("M").dt.to_timestamp())
 mensal = mensal.groupby(["mes", "visao"], as_index=False)[col].sum()
 fig = px.bar(mensal, x="mes", y=col, color="visao", barmode="group",
              labels={"mes": "Mês", col: f["moeda"], "visao": "Visão"})
 st.plotly_chart(fig, width="stretch")
 
-st.subheader(f"Faturamento por família e visão ({f['moeda']})")
+st.subheader(f"Faturamento por família e visão ({f['moeda']}) - {f['periodo']}")
 fam = df_p2.groupby(["familia", "visao"], as_index=False)[col].sum().sort_values(col, ascending=False)
 fig = px.bar(fam, x="familia", y=col, color="visao", barmode="group",
              labels={"familia": "Família", col: f["moeda"], "visao": "Visão"})
