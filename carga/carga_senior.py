@@ -36,8 +36,26 @@ COLUNAS_FATO = [
 
 
 # ---------------------------------------------------------------- leitura
+def _preparar_oracle():
+    """
+    Se existir uma pasta instantclient_* ao lado deste script (ou ORACLE_CLIENT_DIR no .env),
+    usa o modo "thick" do Oracle. É obrigatório quando o servidor exige
+    criptografia de rede (erro DPY-3001).
+    """
+    import oracledb
+
+    pasta = os.environ.get("ORACLE_CLIENT_DIR", "").strip()
+    if not pasta:
+        achadas = sorted(PASTA.glob("instantclient_*"))
+        pasta = str(achadas[-1]) if achadas else ""
+    if pasta:
+        oracledb.init_oracle_client(lib_dir=pasta)
+        log.info("Oracle em modo thick (cliente em %s)", pasta)
+    return oracledb
+
+
 def ler_senior(data_ini: dt.date) -> pd.DataFrame:
-    import oracledb  # modo "thin": não precisa instalar o Oracle Client
+    oracledb = _preparar_oracle()
 
     sql = (PASTA / "senior_vendas.sql").read_text(encoding="utf-8")
     with oracledb.connect(
