@@ -19,8 +19,10 @@ def usando_demo() -> bool:
 
 
 @st.cache_data(ttl=3600)  # relê o banco no máximo a cada 1 hora
-def _ler_vendas_brutas() -> pd.DataFrame:
-    if usando_demo():
+def _ler_vendas_brutas(modo: str) -> pd.DataFrame:
+    # "modo" faz parte da chave do cache: trocar de fictício para banco
+    # (ou vice-versa) nunca reaproveita a tabela guardada do outro modo.
+    if modo == "demo":
         df = gerar_vendas_demo()
     else:
         query = QUERY_VENDAS.read_text(encoding="utf-8")
@@ -33,4 +35,4 @@ def _ler_vendas_brutas() -> pd.DataFrame:
 def carregar_vendas() -> pd.DataFrame:
     # A padronização fica FORA do cache: se as regras mudarem no código,
     # valem na hora, sem esperar o cache de 1 hora expirar.
-    return padronizar(_ler_vendas_brutas())
+    return padronizar(_ler_vendas_brutas("demo" if usando_demo() else "banco"))
