@@ -1,0 +1,3 @@
+[theme]
+# o painel abre sempre no modo escuro
+base = "dark"
