@@ -21,7 +21,19 @@ def iniciar_pagina(titulo: str) -> dict:
             icon="🧪",
         )
 
-    df = carregar_vendas()
+    try:
+        df = carregar_vendas()
+    except Exception as e:  # mostra o motivo em português, sem senhas
+        motivo = str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
+        dicas = {
+            "password authentication failed": "a SENHA do painel_leitura nos Secrets não confere com a do passo 1.",
+            "could not translate host name": "o HOST nos Secrets está errado (deve começar com ep- e terminar com neon.tech).",
+            "does not exist": "o nome do banco (database) ou do usuário nos Secrets está errado.",
+            "permission denied": "o usuário painel_leitura não tem permissão (rode de novo o criar_tabelas.sql).",
+        }
+        dica = next((d for k, d in dicas.items() if k in motivo.lower()), "confira os dados em Settings → Secrets.")
+        st.error(f"Não consegui ler o banco do painel: {dica}\n\nDetalhe técnico: `{motivo}`")
+        st.stop()
     f = filtros_sidebar(df, origens)
     f["origens"] = origens
     return f
