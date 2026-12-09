@@ -55,7 +55,8 @@ def grafico_pareto(t, por, top=30):
                     mode="lines+markers", line_color="#f5a623", secondary_y=True)
     fig.update_yaxes(title_text=moeda, secondary_y=False)
     fig.update_yaxes(title_text="% acumulado", range=[0, 105], autorange=False,
-                     ticksuffix="%", showgrid=False, secondary_y=True)
+                     ticksuffix="%", showgrid=False, tickmode="array",
+                     tickvals=[0, 20, 40, 60, 80, 100], secondary_y=True)
     fig.update_layout(xaxis=dict(tickangle=-45), legend=dict(orientation="h"), margin=dict(t=30))
     return fig
 
