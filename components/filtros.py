@@ -28,10 +28,13 @@ def filtros_sidebar(df: pd.DataFrame, origens_permitidas: list[str]) -> dict:
     """Mostra os filtros e devolve df_p1 (período anterior), df_p2 (atual) e as escolhas."""
     st.sidebar.header("Filtros")
 
-    df = df[df["origem"].isin(origens_permitidas)]
+    df = df[df["visao"].isin(origens_permitidas)]
     if len(origens_permitidas) > 1:
-        origens = st.sidebar.multiselect("Origem", origens_permitidas, default=origens_permitidas)
-        df = df[df["origem"].isin(origens or origens_permitidas)]
+        visoes = st.sidebar.multiselect(
+            "Visão", origens_permitidas, default=origens_permitidas,
+            help="LATAM = faturado pelo Brasil para clientes de fora do país.",
+        )
+        df = df[df["visao"].isin(visoes or origens_permitidas)]
 
     moeda = st.sidebar.radio("Moeda", list(MOEDAS), horizontal=True)
 
@@ -46,6 +49,7 @@ def filtros_sidebar(df: pd.DataFrame, origens_permitidas: list[str]) -> dict:
     fim_p2 = c4.date_input("Até", f2, key="p2_fim", format="DD/MM/YYYY")
 
     for coluna, rotulo in (
+        ("pais_cliente", "País do cliente"),
         ("filial", "Filial"),
         ("segmento", "Segmento"),
         ("representante", "Representante"),

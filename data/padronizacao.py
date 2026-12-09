@@ -22,7 +22,7 @@ FAMILIA = {
 
 def padronizar(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    for col in ("origem", "filial", "cliente", "representante", "segmento", "familia", "tipo", "produto"):
+    for col in ("origem", "pais_cliente", "filial", "cliente", "representante", "segmento", "familia", "tipo", "produto"):
         if col in df.columns:
             df[col] = df[col].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
     if "segmento" in df.columns:
@@ -31,4 +31,23 @@ def padronizar(df: pd.DataFrame) -> pd.DataFrame:
         df["tipo"] = df["tipo"].replace(TIPO)
     if "familia" in df.columns:
         df["familia"] = df["familia"].replace(FAMILIA)
+    df["visao"] = definir_visao(df)
     return df
+
+
+PAISES_BRASIL = {"BRASIL", "BR", "BRA", "NÃO INFORMADO"}
+
+
+def definir_visao(df: pd.DataFrame) -> pd.Series:
+    """
+    Visão de negócio, usada nos filtros e no controle de acesso:
+      BRASIL = faturado pelo Brasil para cliente no Brasil
+      LATAM  = faturado pelo Brasil para cliente de fora do país
+      MEXICO = faturado pelo México
+    """
+    visao = pd.Series("BRASIL", index=df.index)
+    if "pais_cliente" in df.columns:
+        fora = ~df["pais_cliente"].isin(PAISES_BRASIL)
+        visao[(df["origem"] == "BRASIL") & fora] = "LATAM"
+    visao[df["origem"] == "MEXICO"] = "MEXICO"
+    return visao

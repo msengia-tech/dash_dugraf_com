@@ -15,6 +15,7 @@ _PRODUTOS = [
     ("QUIMICO", "LAVADOR", "LT", 0.0, 0.0),
 ]
 _FILIAIS = {"BRASIL": ["SÃO PAULO", "PORTO ALEGRE", "RECIFE"], "MEXICO": ["CDMX", "MONTERREY"]}
+_PAISES_LATAM = ["ARGENTINA", "CHILE", "PERU", "COLÔMBIA", "URUGUAI", "PARAGUAI"]
 _SEGMENTOS = ["OFFSET", "DRY OFFSET", "METALGRAFIA", "REVENDA", "NÃO INFORMADO"]
 
 
@@ -28,6 +29,10 @@ def gerar_vendas_demo(seed: int = 7) -> pd.DataFrame:
     for origem, peso in (("BRASIL", 900), ("MEXICO", 350)):
         clientes = [f"CLIENTE {origem[:2]} {i:03d}" for i in range(1, 61)]
         reps = [f"REPRESENTANTE {origem[:2]} {i}" for i in range(1, 9)]
+        if origem == "BRASIL":
+            pais = {c: (rng.choice(_PAISES_LATAM) if rng.random() < 0.2 else "BRASIL") for c in clientes}
+        else:
+            pais = {c: "MÉXICO" for c in clientes}
         n = peso * 3
         for k in range(n):
             fam, tipo, un, m2_un, usd_m2 = _PRODUTOS[rng.choice(len(_PRODUTOS), p=[.18, .12, .08, .22, .12, .18, .10])]
@@ -45,7 +50,8 @@ def gerar_vendas_demo(seed: int = 7) -> pd.DataFrame:
                     "nota_fiscal": f"{origem[:2]}{100000 + k}",
                     "emissao": dias[int(rng.integers(0, len(dias)))],
                     # Pareto: poucos clientes concentram a maior parte
-                    "cliente": clientes[min(int(rng.pareto(1.2)), len(clientes) - 1)],
+                    "cliente": (cli := clientes[min(int(rng.pareto(1.2)), len(clientes) - 1)]),
+                    "pais_cliente": pais[cli],
                     "representante": rng.choice(reps),
                     "segmento": rng.choice(_SEGMENTOS, p=[.45, .1, .15, .2, .1]),
                     "familia": fam,

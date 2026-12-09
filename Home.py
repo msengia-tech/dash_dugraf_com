@@ -10,20 +10,20 @@ f = iniciar_pagina("DASHBOARD DUGRAF - VISÃO GERAL")
 df_p1, df_p2, col, cod = f["df_p1"], f["df_p2"], f["col_valor"], f["codigo_moeda"]
 
 st.subheader(f"Faturamento ({f['moeda']}) - período atual vs anterior")
-origens = sorted(set(df_p2["origem"]) | set(df_p1["origem"]))
-cols = st.columns(len(origens) + 1)
-for c, origem in zip(cols, origens):
-    atual = calcular_faturado(df_p2[df_p2["origem"] == origem], col)
-    ant = calcular_faturado(df_p1[df_p1["origem"] == origem], col)
-    c.metric(origem, fmt_currency(atual, cod), fmt_percent(calcular_variacao_perc(atual, ant)))
-if len(origens) > 1:
+visoes = sorted(set(df_p2["visao"]) | set(df_p1["visao"]))
+cols = st.columns(len(visoes) + 1)
+for c, visao in zip(cols, visoes):
+    atual = calcular_faturado(df_p2[df_p2["visao"] == visao], col)
+    ant = calcular_faturado(df_p1[df_p1["visao"] == visao], col)
+    c.metric(visao, fmt_currency(atual, cod), fmt_percent(calcular_variacao_perc(atual, ant)))
+if len(visoes) > 1:
     atual, ant = calcular_faturado(df_p2, col), calcular_faturado(df_p1, col)
     cols[-1].metric("GRUPO", fmt_currency(atual, cod), fmt_percent(calcular_variacao_perc(atual, ant)))
 
 st.markdown("---")
 st.subheader("m² por família (só se compara dentro da mesma família)")
 m2 = (
-    df_p2.groupby(["familia", "origem"])["m2"].sum().unstack(fill_value=0)
+    df_p2.groupby(["familia", "visao"])["m2"].sum().unstack(fill_value=0)
     .loc[lambda t: t.sum(axis=1) > 0]
 )
 if m2.empty:
@@ -33,19 +33,19 @@ else:
         linha = m2.loc[familia]
         cs = st.columns(len(linha) + 1)
         cs[0].markdown(f"**{familia}**")
-        for c, (origem, valor) in zip(cs[1:], linha.items()):
-            c.metric(f"{origem}", f"{fmt_num(valor)} m²")
+        for c, (visao, valor) in zip(cs[1:], linha.items()):
+            c.metric(f"{visao}", f"{fmt_num(valor)} m²")
 
 st.markdown("---")
-st.subheader(f"Faturamento mensal por origem ({f['moeda']})")
+st.subheader(f"Faturamento mensal por visão ({f['moeda']})")
 mensal = df_p2.assign(mes=df_p2["emissao"].dt.to_period("M").dt.to_timestamp())
-mensal = mensal.groupby(["mes", "origem"], as_index=False)[col].sum()
-fig = px.bar(mensal, x="mes", y=col, color="origem", barmode="group",
-             labels={"mes": "Mês", col: f["moeda"], "origem": "Origem"})
+mensal = mensal.groupby(["mes", "visao"], as_index=False)[col].sum()
+fig = px.bar(mensal, x="mes", y=col, color="visao", barmode="group",
+             labels={"mes": "Mês", col: f["moeda"], "visao": "Visão"})
 st.plotly_chart(fig, width="stretch")
 
-st.subheader(f"Faturamento por família e origem ({f['moeda']})")
-fam = df_p2.groupby(["familia", "origem"], as_index=False)[col].sum().sort_values(col, ascending=False)
-fig = px.bar(fam, x="familia", y=col, color="origem", barmode="group",
-             labels={"familia": "Família", col: f["moeda"], "origem": "Origem"})
+st.subheader(f"Faturamento por família e visão ({f['moeda']})")
+fam = df_p2.groupby(["familia", "visao"], as_index=False)[col].sum().sort_values(col, ascending=False)
+fig = px.bar(fam, x="familia", y=col, color="visao", barmode="group",
+             labels={"familia": "Família", col: f["moeda"], "visao": "Visão"})
 st.plotly_chart(fig, width="stretch")

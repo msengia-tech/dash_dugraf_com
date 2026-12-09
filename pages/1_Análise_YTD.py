@@ -100,9 +100,9 @@ with d:
     st.plotly_chart(px.pie(t, names="segmento", values=col, hole=0.4), width="stretch")
 
 st.subheader(f"Faturamento mensal ({moeda})")
-t = mensal.groupby(["mes", "origem"], as_index=False)[col].sum()
-st.plotly_chart(px.bar(t, x="mes", y=col, color="origem",
-                       labels={"mes": "Mês", col: moeda, "origem": "Origem"}),
+t = mensal.groupby(["mes", "visao"], as_index=False)[col].sum()
+st.plotly_chart(px.bar(t, x="mes", y=col, color="visao",
+                       labels={"mes": "Mês", col: moeda, "visao": "Visão"}),
                 width="stretch")
 
 st.subheader(f"Faturamento por representante ({moeda})")

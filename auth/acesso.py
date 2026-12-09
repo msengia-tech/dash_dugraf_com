@@ -1,15 +1,16 @@
 # auth/acesso.py
 # Quem vê o quê. Ex.: gerente do México vê só MEXICO; diretoria vê tudo.
+# Visões: BRASIL, LATAM (faturado pelo Brasil p/ cliente de fora) e MEXICO.
 #
 # Funciona em dois modos:
 #  - Sem [auth] nos Secrets: não pede login e mostra tudo (modo teste).
 #  - Com [auth] nos Secrets: login Google (st.login) e a lista [acesso]
-#    diz as origens de cada e-mail. E-mail fora da lista não vê nada.
+#    diz as visões de cada e-mail. E-mail fora da lista não vê nada.
 import streamlit as st
 
 from data.db import tem_segredo
 
-TODAS = ["BRASIL", "MEXICO"]
+TODAS = ["BRASIL", "LATAM", "MEXICO"]
 
 
 def login_ativo() -> bool:

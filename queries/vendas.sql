@@ -4,7 +4,7 @@
 -- NFs e clientes a ignorar ficam na tabela ajuste_exclusao, não no código.
 SELECT
   v.origem, v.filial, v.nota_fiscal, v.emissao,
-  v.cliente, v.representante, v.segmento,
+  v.cliente, v.pais_cliente, v.representante, v.segmento,
   v.familia, v.tipo, v.produto,
   v.qtde, v.unidade, v.m2,
   v.valor_usd, v.valor_brl
