@@ -14,10 +14,11 @@ SELECT
     cli.TipMer                                   AS tipo_mercado,   -- I interno / E externo
     cli.SigUfs                                   AS uf,
     cli.CodPai                                   AS cod_pais,
+    pai.NomPai                                   AS nome_pais,
     ram.DesRam                                   AS segmento,
     rep.ApeRep                                   AS representante,
-    fam.DesFam                                   AS familia,
-    ori.DesOri                                   AS tipo,
+    ori.DesOri                                   AS origem_produto,  -- ex.: BLANQUETA PRODUZIDA
+    fam.DesFam                                   AS familia_senior,  -- ex.: 628 PROD
     pro.DesPro                                   AS produto,
     pro.UniMed                                   AS unidade,
     pro.LarPro                                   AS largura,
@@ -34,6 +35,7 @@ LEFT JOIN E012FAM fam ON fam.CodEmp = pro.CodEmp AND fam.CodFam = pro.CodFam
 LEFT JOIN E083ORI ori ON ori.CodEmp = pro.CodEmp AND ori.CodOri = pro.CodOri
 LEFT JOIN E085CLI cli ON cli.CodCli = nfv.CodCli
 LEFT JOIN E026RAM ram ON ram.CodRam = cli.CodRam
+LEFT JOIN E006PAI pai ON pai.CodPai = cli.CodPai
 LEFT JOIN E090REP rep ON rep.CodRep = nfv.CodRep
 WHERE tns.VenFat = 'S'
   AND nfv.SitNfv = 2

@@ -55,7 +55,7 @@ def _preparar_oracle():
 
 
 TABELAS_SENIOR = ["E140NFV", "E140IPV", "E001TNS", "E075PRO", "E012FAM",
-                  "E083ORI", "E085CLI", "E026RAM", "E090REP"]
+                  "E083ORI", "E085CLI", "E026RAM", "E090REP", "E006PAI"]
 
 
 def _conectar_oracle():
@@ -143,11 +143,22 @@ def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
     # País: cliente do mercado externo (TipMer = E ou UF = EX) vira LATAM no painel
     externo = df["tipo_mercado"].fillna("").str.upper().eq("E") | df["uf"].fillna("").str.upper().eq("EX")
     df["pais_cliente"] = "BRASIL"
-    df.loc[externo, "pais_cliente"] = df.loc[externo, "cod_pais"].fillna("EXTERIOR").astype(str)
+    nome_pais = df["nome_pais"].fillna(df["cod_pais"]).fillna("EXTERIOR").astype(str)
+    df.loc[externo, "pais_cliente"] = nome_pais[externo]
 
-    # US$: PTAX venda do dia da emissão (ou do último dia útil anterior)
+    # Família (regra do m²) e tipo, iguais à planilha antiga:
+    #   familia = 1ª palavra da origem do produto  (BLANQUETA PRODUZIDA -> BLANQUETA)
+    #   tipo    = família do Senior sem " PROD", " PROD M2", " PROD UN"  (628 PROD -> 628)
+    df["familia"] = df["origem_produto"].fillna("NÃO INFORMADO").astype(str).str.strip().str.split().str[0]
+    df["tipo"] = (
+        df["familia_senior"].fillna("NÃO INFORMADO").astype(str).str.strip()
+        .str.replace(r"\s+PROD(\s+(M2|UN))?\s*$", "", regex=True)
+    )
+
+    # US$: PTAX venda do dia útil ANTERIOR à emissão (mesma regra da planilha antiga)
     df = df.sort_values("emissao")
-    df = pd.merge_asof(df, ptax.sort_values("data"), left_on="emissao", right_on="data", direction="backward")
+    df = pd.merge_asof(df, ptax.sort_values("data"), left_on="emissao", right_on="data",
+                       direction="backward", allow_exact_matches=False)
     df["taxa_usd"] = df["usd_brl"]
     df["valor_usd"] = (df["valor_brl"] / df["taxa_usd"]).round(2)
 
