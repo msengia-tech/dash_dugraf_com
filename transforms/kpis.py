@@ -36,8 +36,9 @@ def m2_por_familia(df: pd.DataFrame) -> pd.Series:
     """
     if df.empty:
         return pd.Series(dtype=float)
-    s = df[df["m2"] > 0].groupby("familia")["m2"].sum()
-    return s.sort_values(ascending=False)
+    # soma tudo (devoluções entram negativas) e só depois esconde famílias sem m²
+    s = df.groupby("familia")["m2"].sum()
+    return s[s > 0].sort_values(ascending=False)
 
 
 def pareto(df: pd.DataFrame, por: str, coluna_valor: str) -> pd.DataFrame:

@@ -79,7 +79,8 @@ st.markdown("---")
 mensal = df_p2.assign(mes=df_p2["emissao"].dt.to_period("M").dt.to_timestamp())
 
 st.subheader("Evolução de m² por família (período atual)")
-m2_mes = mensal[mensal["m2"] > 0].groupby(["mes", "familia"], as_index=False)["m2"].sum()
+m2_mes = mensal.groupby(["mes", "familia"], as_index=False)["m2"].sum()
+m2_mes = m2_mes[m2_mes["familia"].isin(m2_mes.groupby("familia")["m2"].sum().loc[lambda s: s > 0].index)]
 n_fam = max(m2_mes["familia"].nunique(), 1)
 fig = px.line(m2_mes, x="mes", y="m2", color="familia", facet_row="familia", markers=True,
               height=220 * n_fam, labels={"mes": "Mês", "m2": "m²", "familia": "Família"})
