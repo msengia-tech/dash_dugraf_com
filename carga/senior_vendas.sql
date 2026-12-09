@@ -37,6 +37,8 @@ LEFT JOIN E085CLI cli ON cli.CodCli = nfv.CodCli
 LEFT JOIN E026RAM ram ON ram.CodRam = cli.CodRam
 LEFT JOIN E006PAI pai ON pai.CodPai = cli.CodPai
 LEFT JOIN E090REP rep ON rep.CodRep = nfv.CodRep
-WHERE tns.VenFat = 'S'
-  AND nfv.SitNfv = 2
+WHERE tns.VenFat = 'S'                 -- transação conta como venda
+  AND nfv.SitNfv = 2                     -- NF emitida (sem canceladas)
+  AND nfv.TipNfs = 1                     -- NF de saída normal (igual à planilha)
+  AND NVL(cli.ApeCli, ' ') NOT LIKE 'DUGRAF COMERCIO%'   -- venda entre empresas do grupo
   AND nfv.DatEmi >= :data_ini

@@ -203,7 +203,23 @@ def main() -> int:
     p.add_argument("--desde", help="data inicial AAAA-MM-DD (carga completa)")
     p.add_argument("--teste", action="store_true", help="não grava no banco; salva CSV")
     p.add_argument("--diagnostico", action="store_true", help="só mostra quais tabelas o usuário enxerga")
+    p.add_argument("--colunas", help="lista as colunas de uma tabela do Senior (ex.: E440IPC)")
     a = p.parse_args()
+
+    if a.colunas:
+        with _conectar_oracle() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT column_name FROM all_tab_columns WHERE table_name = :t "
+                "AND owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA') ORDER BY column_id",
+                t=a.colunas.upper(),
+            )
+            nomes = [r[0] for r in cur.fetchall()]
+        saida = PASTA / f"colunas_{a.colunas.upper()}.txt"
+        saida.write_text("\n".join(nomes), encoding="utf-8")
+        print(", ".join(nomes))
+        log.info("%s colunas de %s salvas em %s", len(nomes), a.colunas.upper(), saida)
+        return 0
 
     if a.diagnostico:
         try:
