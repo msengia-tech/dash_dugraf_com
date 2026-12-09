@@ -195,7 +195,12 @@ def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
 def gravar(fato: pd.DataFrame, devol: pd.DataFrame, ptax: pd.DataFrame, data_ini: dt.date, inicio: dt.datetime) -> None:
     from sqlalchemy import create_engine, text
 
-    engine = create_engine(os.environ["PAINEL_URL"], pool_pre_ping=True)
+    url = os.environ["PAINEL_URL"].strip().strip("'\"")
+    # usa o driver psycopg2 (instalado); a versão nova do SQLAlchemy procuraria o "psycopg"
+    for prefixo in ("postgresql://", "postgres://"):
+        if url.startswith(prefixo):
+            url = "postgresql+psycopg2://" + url[len(prefixo):]
+    engine = create_engine(url, pool_pre_ping=True)
     with engine.begin() as conn:  # tudo numa transação: ou grava tudo, ou nada
         conn.execute(
             text("DELETE FROM fato_vendas WHERE sistema_fonte = 'SENIOR' AND emissao >= :d"),
