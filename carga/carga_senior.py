@@ -55,7 +55,8 @@ def _preparar_oracle():
 
 
 TABELAS_SENIOR = ["E140NFV", "E140IPV", "E001TNS", "E075PRO", "E012FAM",
-                  "E083ORI", "E085CLI", "E026RAM", "E090REP", "E006PAI"]
+                  "E083ORI", "E085CLI", "E026RAM", "E090REP", "E006PAI",
+                  "E440NFC", "E440IPC"]
 
 
 def _conectar_oracle():
@@ -96,15 +97,22 @@ def diagnostico() -> None:
                 log.info("FALHOU  %s  (%s)  esquemas com essa tabela: %s", t, str(e).splitlines()[0], donos)
 
 
-def ler_senior(data_ini: dt.date) -> pd.DataFrame:
-    sql = (PASTA / "senior_vendas.sql").read_text(encoding="utf-8")
+def _consultar(conn, arquivo: str, **params) -> pd.DataFrame:
+    cur = conn.cursor()
+    cur.execute((PASTA / arquivo).read_text(encoding="utf-8"), **params)
+    colunas = [c[0].lower() for c in cur.description]
+    return pd.DataFrame(cur.fetchall(), columns=colunas)
+
+
+def ler_senior(data_ini: dt.date) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Vendas desde data_ini + TODAS as devoluções/estornos (são poucas e podem
+    chegar meses depois da venda, por isso relemos todas a cada carga)."""
     with _conectar_oracle() as conn:
-        cur = conn.cursor()
-        cur.execute(sql, data_ini=data_ini)
-        colunas = [c[0].lower() for c in cur.description]
-        df = pd.DataFrame(cur.fetchall(), columns=colunas)
-    log.info("Senior: %s itens lidos desde %s", len(df), data_ini)
-    return df
+        vendas = _consultar(conn, "senior_vendas.sql", data_ini=data_ini)
+        devol = _consultar(conn, "senior_devolucoes.sql")
+    log.info("Senior: %s itens de venda desde %s; %s itens de devolução/estorno",
+             len(vendas), data_ini, len(devol))
+    return vendas, devol
 
 
 def ler_ptax(data_ini: dt.date, data_fim: dt.date) -> pd.DataFrame:
@@ -163,12 +171,20 @@ def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
     df["valor_usd"] = (df["valor_brl"] / df["taxa_usd"]).round(2)
 
     df["origem"] = "BRASIL"
-    df["sistema_fonte"] = "SENIOR"
     df["filial"] = "FILIAL " + df["cod_filial"].astype(str)
     df["nota_fiscal"] = df["cod_filial"].astype(str) + "-" + df["serie_nf"].astype(str).str.strip() + "-" + df["nro_nf"].astype(str)
-    df["chave_item"] = (
-        df["cod_empresa"].astype(str) + "|" + df["nota_fiscal"] + "|" + df["item"].astype(str)
-    )
+    if "nro_entrada" in df.columns:  # devolução/estorno
+        df["sistema_fonte"] = "SENIOR_DEV"
+        df["chave_item"] = (
+            df["cod_empresa"].astype(str) + "|" + df["fil_entrada"].astype(str) + "|"
+            + df["cod_fornecedor"].astype(str) + "|" + df["serie_entrada"].astype(str).str.strip() + "|"
+            + df["nro_entrada"].astype(str) + "|" + df["item_entrada"].astype(str)
+        )
+    else:
+        df["sistema_fonte"] = "SENIOR"
+        df["chave_item"] = (
+            df["cod_empresa"].astype(str) + "|" + df["nota_fiscal"] + "|" + df["item"].astype(str)
+        )
     df["emissao"] = df["emissao"].dt.date
     for c in ("cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade"):
         df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
@@ -176,7 +192,7 @@ def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- gravação
-def gravar(fato: pd.DataFrame, ptax: pd.DataFrame, data_ini: dt.date, inicio: dt.datetime) -> None:
+def gravar(fato: pd.DataFrame, devol: pd.DataFrame, ptax: pd.DataFrame, data_ini: dt.date, inicio: dt.datetime) -> None:
     from sqlalchemy import create_engine, text
 
     engine = create_engine(os.environ["PAINEL_URL"], pool_pre_ping=True)
@@ -187,6 +203,9 @@ def gravar(fato: pd.DataFrame, ptax: pd.DataFrame, data_ini: dt.date, inicio: dt
         )
         fato.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
 
+        conn.execute(text("DELETE FROM fato_vendas WHERE sistema_fonte = 'SENIOR_DEV'"))
+        devol.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+
         conn.execute(text("DELETE FROM taxa_cambio WHERE data >= :d"), {"d": ptax["data"].min().date()})
         ptax.assign(data=ptax["data"].dt.date).to_sql("taxa_cambio", conn, if_exists="append", index=False)
 
@@ -194,7 +213,8 @@ def gravar(fato: pd.DataFrame, ptax: pd.DataFrame, data_ini: dt.date, inicio: dt
             text("INSERT INTO log_carga (fonte, data_ini, linhas, inicio) VALUES ('SENIOR', :d, :n, :i)"),
             {"d": data_ini, "n": len(fato), "i": inicio},
         )
-    log.info("Banco do painel: %s itens gravados (desde %s)", len(fato), data_ini)
+    log.info("Banco do painel: %s itens de venda (desde %s) e %s de devolução gravados",
+             len(fato), data_ini, len(devol))
 
 
 def main() -> int:
@@ -237,15 +257,18 @@ def main() -> int:
         data_ini = hoje - dt.timedelta(days=int(os.environ.get("DIAS_RELEITURA", 60)))
 
     try:
-        bruto = ler_senior(data_ini)
-        ptax = ler_ptax(data_ini, hoje)
-        fato = transformar(bruto, ptax)
+        vendas, devol_bruto = ler_senior(data_ini)
+        ini_ptax = min([data_ini] + ([pd.to_datetime(devol_bruto["emissao"]).min().date()] if len(devol_bruto) else []))
+        ptax = ler_ptax(ini_ptax, hoje)
+        fato = transformar(vendas, ptax)
+        devol = transformar(devol_bruto, ptax)
         if a.teste:
             saida = PASTA / f"teste_carga_{hoje:%Y%m%d}.csv"
-            fato.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
-            log.info("TESTE: %s linhas salvas em %s (nada foi gravado no banco)", len(fato), saida)
+            pd.concat([fato, devol]).to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+            log.info("TESTE: %s vendas + %s devoluções salvas em %s (nada foi gravado no banco)",
+                     len(fato), len(devol), saida)
         else:
-            gravar(fato, ptax, data_ini, inicio)
+            gravar(fato, devol, ptax, data_ini, inicio)
         return 0
     except Exception:
         log.exception("A carga falhou")
