@@ -19,7 +19,7 @@ def usando_demo() -> bool:
 
 
 @st.cache_data(ttl=3600)  # relê o banco no máximo a cada 1 hora
-def carregar_vendas() -> pd.DataFrame:
+def _ler_vendas_brutas() -> pd.DataFrame:
     if usando_demo():
         df = gerar_vendas_demo()
     else:
@@ -27,4 +27,10 @@ def carregar_vendas() -> pd.DataFrame:
         with get_engine().connect() as conn:
             df = pd.read_sql_query(text(query), conn)
     df["emissao"] = pd.to_datetime(df["emissao"])
-    return padronizar(df)
+    return df
+
+
+def carregar_vendas() -> pd.DataFrame:
+    # A padronização fica FORA do cache: se as regras mudarem no código,
+    # valem na hora, sem esperar o cache de 1 hora expirar.
+    return padronizar(_ler_vendas_brutas())
