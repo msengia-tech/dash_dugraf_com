@@ -13,17 +13,22 @@ def tem_segredo(nome: str) -> bool:
         return False
 
 
-@st.cache_resource
 def get_engine():
     """
     Cria o engine do PostgreSQL a partir de st.secrets["database"].
     Veja .streamlit/secrets.toml.example para o formato.
+    A URL entra na chave do cache: trocar a senha nos Secrets cria uma conexão nova.
     """
     db = st.secrets["database"]
-    senha = quote_plus(db["password"])
+    senha = quote_plus(str(db["password"]).strip())
     url = (
         f"postgresql+psycopg2://{db['user']}:{senha}@{db['host']}:"
         f"{int(db.get('port', 5432))}/{db['database']}"
         f"?sslmode={db.get('sslmode', 'require')}"  # Neon exige conexão segura
     )
+    return _engine(url)
+
+
+@st.cache_resource
+def _engine(url: str):
     return create_engine(url, pool_pre_ping=True)
