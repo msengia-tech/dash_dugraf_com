@@ -270,6 +270,8 @@ def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, desde: dt.date, hasta:
             {"d": desde, "n": len(fato), "i": inicio},
         )
     log.info("Banco do painel: %s itens do México (JetAccess, %s a %s) gravados", len(fato), desde, hasta)
+    if hist is not None:
+        log.info("Banco do painel: %s itens do histórico do MxApp gravados", len(hist))
 
 
 def main() -> int:
