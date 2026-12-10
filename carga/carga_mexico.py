@@ -90,7 +90,7 @@ def medidas(desc, codigo: str) -> tuple[float | None, float | None]:
 
 def ler_usd_mxn(ini: dt.date, fim: dt.date) -> pd.DataFrame:
     """Pesos por dólar, por dia.
-    Com BANXICO_TOKEN no .env: FIX do Banxico (série SF43718).
+    Com BANXICO_TOKEN no .env: FIX do Banxico (série SF43718), na data em que sai no DOF (= cotação oficial).
     Sem token: taxa de referência do Banco Central Europeu (site frankfurter, grátis e sem cadastro).
     (O Banco Central do Brasil não publica cotação do peso mexicano.)"""
     ini = ini - dt.timedelta(days=10)
@@ -102,8 +102,11 @@ def ler_usd_mxn(ini: dt.date, fim: dt.date) -> pd.DataFrame:
         datos = r.json()["bmx"]["series"][0]["datos"]
         t = pd.DataFrame(datos)
         t = t[pd.to_numeric(t["dato"], errors="coerce").notna()]
-        t = pd.DataFrame({"data": pd.to_datetime(t["fecha"], dayfirst=True), "usd_mxn": t["dato"].astype(float)})
-        fonte = "FIX Banxico"
+        # o DOF publica no dia útil seguinte a FIX determinada hoje: data = dia da publicação no DOF,
+        # que é a cotação oficial que a empresa usa para a fatura daquele dia
+        fix = pd.to_datetime(t["fecha"], dayfirst=True)
+        t = pd.DataFrame({"data": fix + pd.offsets.BDay(1), "usd_mxn": t["dato"].astype(float)})
+        fonte = "FIX Banxico, data do DOF"
     else:
         url = f"https://api.frankfurter.app/{ini:%Y-%m-%d}..{fim:%Y-%m-%d}"
         r = requests.get(url, params={"from": "USD", "to": "MXN"}, timeout=60)
