@@ -57,7 +57,7 @@ if media_ptax is not None:
         st.markdown(texto)
         if peso is None:
             st.caption(f"Peso mexicano indisponível: `{erro_peso}`")
-        st.caption("PTAX: Banco Central do Brasil. Peso: Banco Central Europeu (dias úteis de cada banco).")
+        st.caption("PTAX: Banco Central do Brasil. Peso: FIX do Banxico na data do DOF (ou Banco Central Europeu, sem token).")
         st.dataframe(tabela.sort_values("data", ascending=False), hide_index=True,
                      column_config={"data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
                                     "usd_brl": st.column_config.NumberColumn("PTAX venda (R$/US$)", format="%.4f"),
