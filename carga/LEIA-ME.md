@@ -82,3 +82,20 @@ O aviso amarelo de "dados fictícios" some e o painel passa a mostrar os número
 ---
 
 **Se algo der errado**, abra `C:\dugraf_carga\carga.log`. A última linha diz o que falhou.
+
+---
+
+## Histórico do SII (2020 a 19/12/2025), uma vez só
+
+1. Coloque em `C:\dugraf_carga` os dois arquivos: o CSV da aba **sii_db_vendas** e o **de_para_codpro_senior_sii.csv**.
+2. Com a VPN ligada, confira primeiro (não grava nada):
+   ```
+   cd C:\dugraf_carga
+   rodar_historico.bat --teste
+   ```
+   Ele mostra o total por ano e cria `teste_historico.csv`.
+3. Se os totais estiverem certos, grave de verdade:
+   ```
+   rodar_historico.bat
+   ```
+   Pode rodar de novo quando quiser: ele sempre troca o histórico SII inteiro.

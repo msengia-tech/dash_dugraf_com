@@ -14,6 +14,13 @@ TIPO = {
     "DURADOT UV PRO III": "UV PRO III",
 }
 
+# Filiais do Brasil (Senior e SII usam o mesmo número)
+FILIAL_BRASIL = {
+    "FILIAL 1": "FILIAL 1 - SC",
+    "FILIAL 2": "FILIAL 2 - SP",
+    "FILIAL 3": "FILIAL 3 - MG",
+}
+
 FAMILIA = {
     "MANTILLA": "BLANQUETA",
     "PLACA": "CHAPA",
@@ -31,6 +38,9 @@ def padronizar(df: pd.DataFrame) -> pd.DataFrame:
         df["tipo"] = df["tipo"].replace(TIPO)
     if "familia" in df.columns:
         df["familia"] = df["familia"].replace(FAMILIA)
+    if "filial" in df.columns and "origem" in df.columns:
+        br = df["origem"] == "BRASIL"
+        df.loc[br, "filial"] = df.loc[br, "filial"].replace(FILIAL_BRASIL)
     df["visao"] = definir_visao(df)
     return df
 
