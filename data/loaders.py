@@ -78,3 +78,22 @@ def carregar_ptax() -> pd.DataFrame | None:
         return _ler_ptax("demo" if usando_demo() else "banco")
     except Exception:
         return None
+
+
+@st.cache_data(ttl=3600)
+def _ler_peso(modo: str) -> pd.DataFrame:
+    if modo == "demo":
+        return pd.DataFrame(columns=["data", "usd_mxn"])
+    with get_engine().connect() as conn:
+        df = pd.read_sql_query(text("SELECT data, usd_mxn FROM taxa_cambio_mxn ORDER BY data"), conn)
+    df["data"] = pd.to_datetime(df["data"])
+    df["usd_mxn"] = df["usd_mxn"].astype(float)
+    return df
+
+
+def carregar_peso() -> pd.DataFrame | None:
+    """Pesos mexicanos por dólar, por dia. None se a tabela ainda não existir."""
+    try:
+        return _ler_peso("demo" if usando_demo() else "banco")
+    except Exception:
+        return None

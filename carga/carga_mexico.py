@@ -248,7 +248,17 @@ def segmento_por_cliente(jet: pd.DataFrame, hist: pd.DataFrame | None) -> pd.Dat
     return jet
 
 
-def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, desde: dt.date, hasta: dt.date,
+CRIAR_TAXA_MXN = """
+CREATE TABLE IF NOT EXISTS taxa_cambio_mxn (data date PRIMARY KEY, usd_mxn numeric NOT NULL);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    GRANT SELECT ON taxa_cambio_mxn TO painel_leitura;
+  END IF;
+END $$;
+"""
+
+
+def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, peso: pd.DataFrame, desde: dt.date, hasta: dt.date,
            inicio: dt.datetime) -> None:
     from sqlalchemy import create_engine, text
 
@@ -262,6 +272,11 @@ def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, desde: dt.date, hasta:
         conn.execute(text("DELETE FROM fato_vendas WHERE sistema_fonte = 'JETACCESS' AND emissao BETWEEN :a AND :b"),
                      {"a": desde, "b": hasta})
         fato.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+        # pesos por dólar de cada dia (para o painel mostrar junto com a PTAX)
+        conn.execute(text(CRIAR_TAXA_MXN))
+        conn.execute(text("DELETE FROM taxa_cambio_mxn WHERE data >= :d"), {"d": peso["data"].min().date()})
+        peso.assign(data=peso["data"].dt.date)[["data", "usd_mxn"]].to_sql(
+            "taxa_cambio_mxn", conn, if_exists="append", index=False)
         if hist is not None:  # histórico do MxApp: estático, troca inteiro
             conn.execute(text("DELETE FROM fato_vendas WHERE sistema_fonte = 'MXAPP'"))
             hist.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
@@ -294,7 +309,7 @@ def main() -> int:
         if h_bruto is not None:
             ini_ptax = min(desde, pd.to_datetime(h_bruto["data_fatura"], dayfirst=True).min().date())
         ptax = ler_ptax(ini_ptax, max(hasta, fechas.max().date()))
-        peso = ler_usd_mxn(desde, max(hasta, fechas.max().date()))
+        peso = ler_usd_mxn(ini_ptax, max(hasta, fechas.max().date()))
         depara_arq = sorted(_pasta().glob("de_para_mxapp_jetaccess*.csv"))
         depara = pd.read_csv(depara_arq[-1], dtype=str) if depara_arq else None
         hist = transformar_mxapp(h_bruto, catalogo, depara, ptax) if h_bruto is not None else None
@@ -308,7 +323,7 @@ def main() -> int:
             tudo.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
             log.info("TESTE: %s itens salvos em %s (nada foi gravado no banco)", len(tudo), saida)
         else:
-            gravar(fato, hist, desde, hasta, inicio)
+            gravar(fato, hist, peso, desde, hasta, inicio)
         return 0
     except SystemExit as e:
         log.error(str(e))

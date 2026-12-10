@@ -4,7 +4,7 @@ import plotly.express as px
 import streamlit as st
 
 from components.pagina import iniciar_pagina
-from data.loaders import carregar_ptax
+from data.loaders import carregar_peso, carregar_ptax
 from transforms.kpis import calcular_faturado, calcular_variacao_perc, m2_por_familia
 from utils.formats import fmt_currency, fmt_num, fmt_percent
 
@@ -45,10 +45,21 @@ c5.metric("Faturado US$ vs período anterior", fmt_currency(usd, "USD"),
           fmt_percent(calcular_variacao_perc(usd, usd_ant)))
 
 if media_ptax is not None:
-    with st.expander("Ver PTAX venda dia a dia do período"):
-        st.dataframe(dias.sort_values("data", ascending=False), hide_index=True,
+    with st.expander("Ver câmbio dia a dia do período (PTAX e peso mexicano)"):
+        tabela = dias.copy()
+        peso = carregar_peso()
+        texto = f"Média do período: PTAX venda **R$ {fmt_num(media_ptax, fmt='#,##0.0000')}**"
+        if peso is not None and not peso.empty:
+            p = peso[(peso["data"] >= pd.Timestamp(f["ini_p2"])) & (peso["data"] <= pd.Timestamp(f["fim_p2"]))]
+            tabela = tabela.merge(p, on="data", how="outer")
+            if not p.empty:
+                texto += f" · peso **{fmt_num(float(p['usd_mxn'].mean()), fmt='#,##0.0000')} MXN por US$**"
+        st.markdown(texto)
+        st.caption("PTAX: Banco Central do Brasil. Peso: Banco Central Europeu (dias úteis de cada banco).")
+        st.dataframe(tabela.sort_values("data", ascending=False), hide_index=True,
                      column_config={"data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
-                                    "usd_brl": st.column_config.NumberColumn("PTAX venda", format="%.4f")})
+                                    "usd_brl": st.column_config.NumberColumn("PTAX venda (R$/US$)", format="%.4f"),
+                                    "usd_mxn": st.column_config.NumberColumn("Peso (MXN/US$)", format="%.4f")})
 
 if f.get("aviso_pedidos"):
     st.caption("Pedidos colocados ainda não aparecem: o painel não conseguiu ler a tabela de pedidos "
