@@ -11,7 +11,8 @@ Regras (iguais à planilha "Dashboard México v01 - JetAccess"):
   - medidas saem da DESCRIÇÃO do catálogo (P = produzidos, C = comprados): "1052x840MM" -> 1,052 x 0,840 m
   - comprado sem "LxC" (rolo): só tem a largura; se a unidade for M2, a quantidade já é o m², senão m² fica em branco
   - histórico do MxApp (jan/2025 a set/2026): historico_mx_mxapp.csv na mesma pasta, já em US$ (sem IVA)
-  - Pesos -> US$ e R$ pela cotação do peso do Banco Central do Brasil; US$ -> R$ pela PTAX; sempre do dia da fatura
+  - Pesos -> US$ pela cotação do dia (FIX Banxico se houver BANXICO_TOKEN no .env; senão, Banco Central Europeu);
+    US$ -> R$ pela PTAX do dia
 
 Uso:
     python carga_mexico.py --teste   -> só confere e salva teste_mexico.csv
@@ -87,23 +88,37 @@ def medidas(desc, codigo: str) -> tuple[float | None, float | None]:
     return None, None
 
 
-def ler_peso_bcb(ini: dt.date, fim: dt.date) -> pd.DataFrame:
-    """Cotação de venda do peso mexicano em R$ (boletim de fechamento do Banco Central do Brasil)."""
-    url = ("https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
-           "CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)")
-    params = {"@moeda": "'MXN'", "@dataInicial": f"'{(ini - dt.timedelta(days=10)):%m-%d-%Y}'",
-              "@dataFinalCotacao": f"'{fim:%m-%d-%Y}'", "$format": "json",
-              "$select": "cotacaoVenda,dataHoraCotacao,tipoBoletim"}
-    r = requests.get(url, params=params, timeout=60)
-    r.raise_for_status()
-    t = pd.DataFrame(r.json()["value"])
-    t["data"] = pd.to_datetime(t["dataHoraCotacao"]).dt.normalize()
-    fech = t[t["tipoBoletim"].str.lower().eq("fechamento")]
-    t = (fech if not fech.empty else t).groupby("data", as_index=False)["cotacaoVenda"].last()
-    return t.rename(columns={"cotacaoVenda": "mxn_brl"})
+def ler_usd_mxn(ini: dt.date, fim: dt.date) -> pd.DataFrame:
+    """Pesos por dólar, por dia.
+    Com BANXICO_TOKEN no .env: FIX do Banxico (série SF43718).
+    Sem token: taxa de referência do Banco Central Europeu (site frankfurter, grátis e sem cadastro).
+    (O Banco Central do Brasil não publica cotação do peso mexicano.)"""
+    ini = ini - dt.timedelta(days=10)
+    token = os.environ.get("BANXICO_TOKEN", "").strip()
+    if token:
+        url = f"https://www.banxico.org.mx/SieAPIRest/service/v1/series/SF43718/datos/{ini:%Y-%m-%d}/{fim:%Y-%m-%d}"
+        r = requests.get(url, params={"token": token}, timeout=60)
+        r.raise_for_status()
+        datos = r.json()["bmx"]["series"][0]["datos"]
+        t = pd.DataFrame(datos)
+        t = t[pd.to_numeric(t["dato"], errors="coerce").notna()]
+        t = pd.DataFrame({"data": pd.to_datetime(t["fecha"], dayfirst=True), "usd_mxn": t["dato"].astype(float)})
+        fonte = "FIX Banxico"
+    else:
+        url = f"https://api.frankfurter.app/{ini:%Y-%m-%d}..{fim:%Y-%m-%d}"
+        r = requests.get(url, params={"from": "USD", "to": "MXN"}, timeout=60)
+        r.raise_for_status()
+        taxas = r.json()["rates"]
+        t = pd.DataFrame({"data": pd.to_datetime(list(taxas)), "usd_mxn": [v["MXN"] for v in taxas.values()]})
+        fonte = "Banco Central Europeu"
+    if t.empty:
+        raise RuntimeError("Não veio nenhuma cotação do peso para o período")
+    log.info("Câmbio do peso: %s (%s dias, último %s = %.4f MXN/US$)",
+             fonte, len(t), t["data"].max().date(), t.sort_values("data")["usd_mxn"].iloc[-1])
+    return t.sort_values("data")
 
 
-def transformar(df: pd.DataFrame, catalogo: pd.DataFrame, ptax: pd.DataFrame, peso: pd.DataFrame) -> pd.DataFrame:
+def transformar(df: pd.DataFrame, catalogo: pd.DataFrame, ptax: pd.DataFrame, usd_mxn: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df["Producto"] = df["Producto"].astype(str).str.strip()
     catalogo = catalogo.assign(Producto=catalogo["Producto"].astype(str).str.strip()).drop_duplicates("Producto")
@@ -129,15 +144,14 @@ def transformar(df: pd.DataFrame, catalogo: pd.DataFrame, ptax: pd.DataFrame, pe
     df["emissao"] = pd.to_datetime(df["Fecha"], dayfirst=True).dt.normalize()
     df = df.sort_values("emissao")
     df = pd.merge_asof(df, ptax.sort_values("data"), left_on="emissao", right_on="data", direction="backward")
-    df = pd.merge_asof(df.drop(columns=["data"]), peso.sort_values("data"), left_on="emissao", right_on="data",
+    df = pd.merge_asof(df.drop(columns=["data"]), usd_mxn.sort_values("data"), left_on="emissao", right_on="data",
                        direction="backward")
     moeda = df["Moneda"].astype(str).str.upper().str.strip()
     em_dolar = moeda.str.startswith("USD") | moeda.str.startswith("DOL")
-    df["valor_brl"] = df["Importe"].where(em_dolar, 0) * df["usd_brl"] + df["Importe"].where(~em_dolar, 0) * df["mxn_brl"]
-    df["valor_brl"] = df["valor_brl"].round(2)
+    # pesos -> US$ pela cotação do dia; US$ -> R$ pela PTAX do dia
+    df["valor_usd"] = df["Importe"].where(em_dolar, df["Importe"] / df["usd_mxn"]).round(2)
     df["taxa_usd"] = df["usd_brl"]
-    df["valor_usd"] = (df["valor_brl"] / df["taxa_usd"]).round(2)
-    df.loc[em_dolar, "valor_usd"] = df.loc[em_dolar, "Importe"].round(2)
+    df["valor_brl"] = (df["valor_usd"] * df["taxa_usd"]).round(2)
 
     df["origem"] = "MEXICO"
     df["sistema_fonte"] = "JETACCESS"
@@ -278,7 +292,7 @@ def main() -> int:
         if h_bruto is not None:
             ini_ptax = min(desde, pd.to_datetime(h_bruto["data_fatura"], dayfirst=True).min().date())
         ptax = ler_ptax(ini_ptax, max(hasta, fechas.max().date()))
-        peso = ler_peso_bcb(desde, max(hasta, fechas.max().date()))
+        peso = ler_usd_mxn(desde, max(hasta, fechas.max().date()))
         depara_arq = sorted(_pasta().glob("de_para_mxapp_jetaccess*.csv"))
         depara = pd.read_csv(depara_arq[-1], dtype=str) if depara_arq else None
         hist = transformar_mxapp(h_bruto, catalogo, depara, ptax) if h_bruto is not None else None
