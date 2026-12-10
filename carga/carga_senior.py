@@ -165,10 +165,12 @@ def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
         .str.replace(r"\s+PROD(\s+(M2|UN))?\s*$", "", regex=True)
     )
 
-    # US$: PTAX venda do dia útil ANTERIOR à emissão (mesma regra da planilha antiga)
+    # US$: PTAX venda do PRÓPRIO dia da emissão (decisão com o financeiro, 10/12/2026).
+    # Sem PTAX no dia (fim de semana, feriado, ou hoje antes das ~13h): usa a última publicada.
+    # A carga relê os últimos dias, então a NF da manhã ganha a PTAX do dia na carga da tarde.
     df = df.sort_values("emissao")
     df = pd.merge_asof(df, ptax.sort_values("data"), left_on="emissao", right_on="data",
-                       direction="backward", allow_exact_matches=False)
+                       direction="backward", allow_exact_matches=True)
     df["taxa_usd"] = df["usd_brl"]
     df["valor_usd"] = (df["valor_brl"] / df["taxa_usd"]).round(2)
 
@@ -225,7 +227,7 @@ def transformar_pedidos(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
     df["valor_brl"] = df["valor_item"]
     df["valor_aberto_brl"] = (df["valor_item"] * proporcao).round(2)
 
-    # US$: PTAX do dia útil anterior a hoje (é uma foto da carteira atual)
+    # US$: última PTAX publicada (a carteira é uma foto de hoje)
     taxa = float(ptax.sort_values("data")["usd_brl"].iloc[-1])
     df["taxa_usd"] = taxa
     df["valor_usd"] = (df["valor_brl"] / taxa).round(2)
