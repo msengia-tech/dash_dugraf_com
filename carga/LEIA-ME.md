@@ -109,6 +109,7 @@ O aviso amarelo de "dados fictícios" some e o painel passa a mostrar os número
 3. Sempre que quiser atualizar o México, exporte do JetAccess **sem abrir nem converter** e salve nessa pasta:
    - o relatório **Facturación por Producto** (`rpt_invoice_by_product`), com o período que quiser atualizar;
    - quando houver produto novo, também os catálogos (`rpt_product_catalog_produzidos` e `rpt_product_catalog_comprados`).
+   - uma vez só: `historico_mx_mxapp.csv` (MxApp, jan/2025 a set/2026) e `de_para_mxapp_jetaccess*.csv`.
 4. A carga das 11h50 e 17h30 lê sempre o arquivo mais novo. Ela troca, no banco, só as faturas do período
    (Desde/Hasta) do relatório.
 

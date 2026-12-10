@@ -10,6 +10,7 @@ A carga pega sempre o arquivo mais novo de cada um.
 Regras (iguais à planilha "Dashboard México v01 - JetAccess"):
   - medidas saem da DESCRIÇÃO do catálogo (P = produzidos, C = comprados): "1052x840MM" -> 1,052 x 0,840 m
   - comprado sem "LxC" (rolo): só tem a largura; se a unidade for M2, a quantidade já é o m², senão m² fica em branco
+  - histórico do MxApp (jan/2025 a set/2026): historico_mx_mxapp.csv na mesma pasta, já em US$ (sem IVA)
   - Pesos -> US$ e R$ pela cotação do peso do Banco Central do Brasil; US$ -> R$ pela PTAX; sempre do dia da fatura
 
 Uso:
@@ -159,7 +160,82 @@ def transformar(df: pd.DataFrame, catalogo: pd.DataFrame, ptax: pd.DataFrame, pe
     return df[COLUNAS_FATO]
 
 
-def gravar(fato: pd.DataFrame, desde: dt.date, hasta: dt.date, inicio: dt.datetime) -> None:
+def _num(serie: pd.Series) -> pd.Series:
+    """'1.428,77' -> 1428.77"""
+    return pd.to_numeric(serie.astype(str).str.replace(".", "", regex=False).str.replace(",", ".", regex=False),
+                         errors="coerce")
+
+
+def _segmento(serie: pd.Series) -> pd.Series:
+    """'DRY-OFFSET , METALGRAFIA' -> 'DRY OFFSET' (fica o 1º ramo, com o nome usado no Brasil)."""
+    return (serie.fillna("NÃO INFORMADO").astype(str).str.split(",").str[0].str.strip().str.upper()
+            .str.replace("-", " ", regex=False))
+
+
+def ler_historico_mxapp() -> pd.DataFrame | None:
+    achados = sorted(_pasta().glob("historico_mx_mxapp*.csv"))
+    if not achados:
+        log.info("México: sem historico_mx_mxapp.csv na pasta; histórico do MxApp não foi mexido")
+        return None
+    h = pd.read_csv(achados[-1], dtype=str)
+    h = h[h["status_nf"].astype(str).str.upper().eq("TRUE") & h["nro_nf"].notna()].copy()
+    return h
+
+
+def transformar_mxapp(h: pd.DataFrame, catalogo: pd.DataFrame, depara: pd.DataFrame | None,
+                      ptax: pd.DataFrame) -> pd.DataFrame:
+    """MxApp (jan/2025 a set/2026): valores já em US$, sem IVA = Quantidade x ValorUnitario."""
+    h = h.copy()
+    h["qtde"] = _num(h["Quantidade"]).fillna(0.0)
+    h["valor_usd"] = (h["qtde"] * _num(h["ValorUnitario"]).fillna(0.0)).round(2)
+    h["m2"] = _num(h["m2"])
+    h["emissao"] = pd.to_datetime(h["data_fatura"], dayfirst=True).dt.normalize()
+    # tipo com o mesmo nome do JetAccess, pelo de-para MxApp -> JetAccess -> catálogo
+    h["codpro"] = h["codpro"].astype(str).str.strip()
+    h["sublinea"] = None
+    if depara is not None:
+        dp = depara.rename(columns={depara.columns[0]: "codpro", depara.columns[1]: "Producto"})
+        dp = dp.assign(codpro=dp["codpro"].astype(str).str.strip(), Producto=dp["Producto"].astype(str).str.strip())
+        cat = catalogo.assign(Producto=catalogo["Producto"].astype(str).str.strip()).drop_duplicates("Producto")
+        mapa = dp.drop_duplicates("codpro").merge(cat[["Producto", "sublinea"]], on="Producto", how="left")
+        h = h.drop(columns=["sublinea"]).merge(mapa[["codpro", "sublinea"]], on="codpro", how="left")
+    h["tipo"] = h["sublinea"].fillna(h["tipo"])
+    h = h.sort_values("emissao")
+    h = pd.merge_asof(h, ptax.sort_values("data"), left_on="emissao", right_on="data", direction="backward")
+    h["taxa_usd"] = h["usd_brl"]
+    h["valor_brl"] = (h["valor_usd"] * h["taxa_usd"]).round(2)
+    h["origem"] = "MEXICO"
+    h["sistema_fonte"] = "MXAPP"
+    h["chave_item"] = h["Id"].astype(str)
+    h["filial"] = "MÉXICO"
+    h["nota_fiscal"] = "MXAPP-" + h["nro_nf"].astype(str).str.strip()
+    h["cliente"] = h["nom_cli"].fillna("RFC " + h["rfc_cli"].fillna("NÃO INFORMADO"))
+    h["pais_cliente"] = "MÉXICO"
+    h["representante"] = h["vendedor"]
+    h["segmento"] = _segmento(h["ramo_atividade"])
+    h["familia"] = h["produto"]
+    h["produto"] = h["descpro"]
+    h["unidade"] = h["Unidade"]
+    h["emissao"] = h["emissao"].dt.date
+    for c in ("cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade"):
+        h[c] = h[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    return h[COLUNAS_FATO]
+
+
+def segmento_por_cliente(jet: pd.DataFrame, hist: pd.DataFrame | None) -> pd.DataFrame:
+    """O JetAccess não traz o ramo: usa o do mesmo cliente no histórico do MxApp."""
+    if hist is None or hist.empty:
+        return jet
+    mapa = (hist[hist["segmento"] != "NÃO INFORMADO"].groupby("cliente")["segmento"]
+            .agg(lambda s: s.value_counts().index[0]))
+    novo = jet["cliente"].map(mapa)
+    jet = jet.copy()
+    jet["segmento"] = novo.fillna(jet["segmento"])
+    return jet
+
+
+def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, desde: dt.date, hasta: dt.date,
+           inicio: dt.datetime) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -172,6 +248,9 @@ def gravar(fato: pd.DataFrame, desde: dt.date, hasta: dt.date, inicio: dt.dateti
         conn.execute(text("DELETE FROM fato_vendas WHERE sistema_fonte = 'JETACCESS' AND emissao BETWEEN :a AND :b"),
                      {"a": desde, "b": hasta})
         fato.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+        if hist is not None:  # histórico do MxApp: estático, troca inteiro
+            conn.execute(text("DELETE FROM fato_vendas WHERE sistema_fonte = 'MXAPP'"))
+            hist.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
         conn.execute(
             text("INSERT INTO log_carga (fonte, data_ini, linhas, inicio) VALUES ('JETACCESS', :d, :n, :i)"),
             {"d": desde, "n": len(fato), "i": inicio},
@@ -194,18 +273,26 @@ def main() -> int:
         fechas = pd.to_datetime(df["Fecha"], dayfirst=True)
         desde = desde or fechas.min().date()
         hasta = hasta or fechas.max().date()
-        ptax = ler_ptax(desde, max(hasta, fechas.max().date()))
+        h_bruto = ler_historico_mxapp()
+        ini_ptax = desde
+        if h_bruto is not None:
+            ini_ptax = min(desde, pd.to_datetime(h_bruto["data_fatura"], dayfirst=True).min().date())
+        ptax = ler_ptax(ini_ptax, max(hasta, fechas.max().date()))
         peso = ler_peso_bcb(desde, max(hasta, fechas.max().date()))
-        fato = transformar(df, catalogo, ptax, peso)
-        resumo = fato.assign(mes=pd.to_datetime(fato["emissao"]).dt.strftime("%Y-%m")).groupby("mes").agg(
+        depara_arq = sorted(_pasta().glob("de_para_mxapp_jetaccess*.csv"))
+        depara = pd.read_csv(depara_arq[-1], dtype=str) if depara_arq else None
+        hist = transformar_mxapp(h_bruto, catalogo, depara, ptax) if h_bruto is not None else None
+        fato = segmento_por_cliente(transformar(df, catalogo, ptax, peso), hist)
+        tudo = pd.concat([x for x in (hist, fato) if x is not None])
+        resumo = tudo.assign(mes=pd.to_datetime(tudo["emissao"]).dt.strftime("%Y-%m")).groupby("mes").agg(
             itens=("valor_usd", "size"), dolares=("valor_usd", "sum"), reais=("valor_brl", "sum"), m2=("m2", "sum"))
-        log.info("México de %s a %s, por mês:\n%s", desde, hasta, resumo.round(2).to_string())
+        log.info("México (MxApp + JetAccess), por mês:\n%s", resumo.round(2).to_string())
         if a.teste:
             saida = PASTA / "teste_mexico.csv"
-            fato.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
-            log.info("TESTE: %s itens salvos em %s (nada foi gravado no banco)", len(fato), saida)
+            tudo.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+            log.info("TESTE: %s itens salvos em %s (nada foi gravado no banco)", len(tudo), saida)
         else:
-            gravar(fato, desde, hasta, inicio)
+            gravar(fato, hist, desde, hasta, inicio)
         return 0
     except SystemExit as e:
         log.error(str(e))
