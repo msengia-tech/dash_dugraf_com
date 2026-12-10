@@ -30,10 +30,6 @@ else:
     c3.metric("Faturado + Pedidos", fmt_currency(faturado + pedidos, cod))
 
 # PTAX média = média simples da PTAX venda de cada dia útil do período atual (Banco Central).
-# Para comparar com a planilha antiga, a ajuda do card mostra também a média por item de NF.
-liquido = df_p2.groupby(["nota_fiscal", "produto"])["valor_brl"].transform("sum")
-linhas = df_p2[(df_p2["origem"] == "BRASIL") & (df_p2["valor_brl"] > 0) & (df_p2["valor_usd"] > 0) & (liquido > 0.01)]
-media_itens = float((linhas["valor_brl"] / linhas["valor_usd"]).mean()) if not linhas.empty else None
 media_ptax = None
 ptax = carregar_ptax()
 if ptax is not None and not ptax.empty:
@@ -41,8 +37,6 @@ if ptax is not None and not ptax.empty:
     if not dias.empty:
         media_ptax = float(dias["usd_brl"].mean())
 ajuda = "Média simples da PTAX venda de cada dia útil do período atual (Banco Central)."
-if media_itens:
-    ajuda += f" Média por item de NF (conta da planilha antiga): R$ {fmt_num(media_itens, fmt='#,##0.0000')}."
 if media_ptax is None:
     ajuda += " A tabela de PTAX ainda não está liberada para o painel."
 c4.metric("PTAX média do período", f"R$ {fmt_num(media_ptax, fmt='#,##0.0000')}" if media_ptax else "-", help=ajuda)
