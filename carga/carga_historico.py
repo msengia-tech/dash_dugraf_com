@@ -92,9 +92,8 @@ def ler_sii() -> pd.DataFrame:
 def familia_pelo_sii(desfam: pd.Series) -> pd.Series:
     """Sem de-para: 'BLANQUETAS PHOENIX' -> BLANQUETA, 'CHAPAS FOTOPOLIMERAS TORAY' -> CHAPA."""
     primeira = desfam.fillna("NÃO INFORMADO").astype(str).str.upper().str.split().str[0]
-    singular = {"BLANQUETAS": "BLANQUETA", "CHAPAS": "CHAPA", "PANOS": "PANO", "QUIMICOS": "QUIMICO",
-                "PAPEIS": "PAPEL", "BARRAS": "BARRA", "PECAS": "PECA", "INSUMOS": "INSUMO",
-                "PRODUTOS": "PRODUTO", "SERVIÇOS": "SERVIÇO"}
+    # só onde o Senior usa o singular; PAPEIS, PECAS etc. já têm o mesmo nome do Senior
+    singular = {"BLANQUETAS": "BLANQUETA", "CHAPAS": "CHAPA", "PANOS": "PANO", "PRODUTOS": "PRODUTO"}
     return primeira.replace(singular)
 
 
