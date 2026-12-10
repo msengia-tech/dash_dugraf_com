@@ -99,3 +99,17 @@ O aviso amarelo de "dados fictícios" some e o painel passa a mostrar os número
    rodar_historico.bat
    ```
    Pode rodar de novo quando quiser: ele sempre troca o histórico SII inteiro.
+
+---
+
+## México (JetAccess), enquanto não há API
+
+1. Instale os leitores de Excel (uma vez): `venv\Scripts\pip install -r requirements-carga.txt`
+2. Crie a pasta `C:\dugraf_carga\mexico`.
+3. Sempre que quiser atualizar o México, exporte do JetAccess **sem abrir nem converter** e salve nessa pasta:
+   - o relatório **Facturación por Producto** (`rpt_invoice_by_product`), com o período que quiser atualizar;
+   - quando houver produto novo, também os catálogos (`rpt_product_catalog_produzidos` e `rpt_product_catalog_comprados`).
+4. A carga das 11h50 e 17h30 lê sempre o arquivo mais novo. Ela troca, no banco, só as faturas do período
+   (Desde/Hasta) do relatório.
+
+Para conferir sem gravar: `venv\Scripts\python carga_mexico.py --teste`
