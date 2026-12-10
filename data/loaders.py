@@ -91,9 +91,9 @@ def _ler_peso(modo: str) -> pd.DataFrame:
     return df
 
 
-def carregar_peso() -> pd.DataFrame | None:
-    """Pesos mexicanos por dólar, por dia. None se a tabela ainda não existir."""
+def carregar_peso() -> tuple[pd.DataFrame | None, str | None]:
+    """Pesos mexicanos por dólar, por dia. Se não der para ler, (None, motivo)."""
     try:
-        return _ler_peso("demo" if usando_demo() else "banco")
-    except Exception:
-        return None
+        return _ler_peso("demo" if usando_demo() else "banco"), None
+    except Exception as e:
+        return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:200]

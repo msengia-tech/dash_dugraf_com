@@ -47,7 +47,7 @@ c5.metric("Faturado US$ vs período anterior", fmt_currency(usd, "USD"),
 if media_ptax is not None:
     with st.expander("Ver câmbio dia a dia do período (PTAX e peso mexicano)"):
         tabela = dias.copy()
-        peso = carregar_peso()
+        peso, erro_peso = carregar_peso()
         texto = f"Média do período: PTAX venda **R$ {fmt_num(media_ptax, fmt='#,##0.0000')}**"
         if peso is not None and not peso.empty:
             p = peso[(peso["data"] >= pd.Timestamp(f["ini_p2"])) & (peso["data"] <= pd.Timestamp(f["fim_p2"]))]
@@ -55,6 +55,8 @@ if media_ptax is not None:
             if not p.empty:
                 texto += f" · peso **{fmt_num(float(p['usd_mxn'].mean()), fmt='#,##0.0000')} MXN por US$**"
         st.markdown(texto)
+        if peso is None:
+            st.caption(f"Peso mexicano indisponível: `{erro_peso}`")
         st.caption("PTAX: Banco Central do Brasil. Peso: Banco Central Europeu (dias úteis de cada banco).")
         st.dataframe(tabela.sort_values("data", ascending=False), hide_index=True,
                      column_config={"data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
