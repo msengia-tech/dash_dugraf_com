@@ -6,8 +6,8 @@ Painel comercial único em Streamlit. Uma coluna `origem` separa Brasil e Méxic
 
 | Pasta / arquivo | Para que serve |
 |---|---|
-| `Home.py` | Página inicial: visão geral Brasil x México |
-| `pages/` | Cada arquivo aqui vira uma página no menu lateral |
+| `Home.py` | Ponto de entrada: monta o menu de páginas no topo |
+| `pages/` | As páginas do painel (`0_Visão_Geral.py` é a inicial). Página nova: criar aqui e incluir na lista do `Home.py` |
 | `components/` | Pedaços de tela reaproveitados (cabeçalho, filtros) |
 | `data/` | Conexão com o banco e carga dos dados |
 | `queries/` | Consultas SQL, separadas do código |
