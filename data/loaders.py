@@ -119,12 +119,14 @@ def carregar_clientes() -> tuple[pd.DataFrame | None, str | None]:
 
 @st.cache_data(ttl=3600)
 def _ler_vendas_carteira(modo: str, ano: int) -> pd.DataFrame:
-    """Vendas do Brasil no ano, com o código do cliente quando o banco já tiver."""
+    """Vendas do Brasil do ano e dos 2 anteriores (os indicadores de churn, risco, novos e
+    recuperados olham para trás), com o código do cliente quando o banco já tiver."""
     if modo == "demo":
         df = gerar_vendas_demo()
-        df = df[(df["origem"] == "BRASIL") & (df["emissao"].dt.year == ano)]
-        return df.assign(cod_cliente=None)[["cod_cliente", "cliente", "emissao", "valor_brl", "valor_usd"]]
-    params = {"ini": f"{ano}-01-01", "fim": f"{ano + 1}-01-01"}
+        df = df[(df["origem"] == "BRASIL") & df["emissao"].dt.year.between(ano - 2, ano)]
+        return df.assign(cod_cliente=None)[["cod_cliente", "cliente", "emissao", "nota_fiscal", "familia",
+                                            "valor_brl", "valor_usd"]]
+    params = {"ini": f"{ano - 2}-01-01", "fim": f"{ano + 1}-01-01"}
     try:
         with get_engine().connect() as conn:
             df = pd.read_sql_query(text(QUERY_CARTEIRA_VENDAS.read_text(encoding="utf-8")), conn, params=params)

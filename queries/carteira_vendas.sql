@@ -1,7 +1,7 @@
 -- queries/carteira_vendas.sql
--- Vendas do Brasil num ano, para o Analítico de Carteira (R$ com IPI, devoluções já negativas).
--- Mesmas exclusões de vendas.sql. :ini e :fim = 1º de janeiro do ano e do ano seguinte.
-SELECT v.cod_cliente, v.cliente, v.emissao, v.valor_brl, v.valor_usd
+-- Vendas do Brasil de um período (o ano e os 2 anteriores), para o Analítico de Carteira (R$ com IPI, devoluções já negativas).
+-- Mesmas exclusões de vendas.sql. :ini e :fim = 1º de janeiro de 2 anos antes e do ano seguinte.
+SELECT v.cod_cliente, v.cliente, v.emissao, v.nota_fiscal, v.familia, v.valor_brl, v.valor_usd
 FROM vw_vendas_painel v
 WHERE v.origem = 'BRASIL'
   AND v.emissao >= CAST(:ini AS date)

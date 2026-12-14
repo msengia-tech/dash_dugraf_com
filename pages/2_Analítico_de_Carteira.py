@@ -15,8 +15,9 @@ from data.loaders import (
     ultima_atualizacao_vendas,
     usando_demo,
 )
-from transforms.carteira import COLUNAS_CADASTRO, MESES, montar_carteira, preparar_clientes
-from utils.formats import fmt_currency, fmt_num
+from components.gestao_carteira import mostrar_gestao
+from transforms.carteira import COLUNAS_CADASTRO, MESES, ligar_clientes, montar_carteira, preparar_clientes
+from utils.formats import fmt_num
 from utils.pdf_carteira import gerar_pdf, gerar_zip_por_vendedor, nome_arquivo
 
 show_header("ANALÍTICO DE CARTEIRA")
@@ -49,7 +50,8 @@ ano = c1.selectbox("Ano das vendas", list(range(hoje.year, 2019, -1)))
 moeda = c2.radio("Moeda", ["R$", "US$"], horizontal=True)
 col_valor, cod_moeda = ("valor_brl", "BRL") if moeda == "R$" else ("valor_usd", "USD")
 
-tabela = montar_carteira(cli, carregar_vendas_carteira(ano), col_valor)
+vendas = ligar_clientes(cli, carregar_vendas_carteira(ano))
+tabela = montar_carteira(cli, vendas, col_valor, ano)
 
 escolhas: dict[str, list[str]] = {}
 for coluna, rotulo in (
@@ -90,12 +92,12 @@ txt_atualizado = f"{atualizado_em:%d/%m/%Y %H:%M}" if atualizado_em is not None 
 st.caption(f"Vendas de {ano} em {moeda} (com IPI, já descontadas as devoluções). "
            f"Última atualização de vendas: {txt_atualizado}.")
 
-sem_compra = int((tabela["Total"].round(2) == 0).sum())
-m1, m2, m3, m4 = st.columns(4)
-m1.metric("Clientes na carteira", fmt_num(len(tabela)))
-m2.metric(f"Com compra em {ano}", fmt_num(len(tabela) - sem_compra))
-m3.metric(f"Sem compra em {ano}", fmt_num(sem_compra))
-m4.metric(f"Vendido em {ano}", fmt_currency(tabela["Total"].sum(), cod_moeda))
+if tabela.empty:
+    st.info("Nenhum cliente com esses filtros.")
+else:
+    mostrar_gestao(tabela, vendas, ano, col_valor, cod_moeda)
+
+st.subheader("Clientes da carteira")
 
 # ---------------------------------------------------------------- tabela
 rotulos = {v: k for k, v in COLUNAS_CADASTRO.items()}

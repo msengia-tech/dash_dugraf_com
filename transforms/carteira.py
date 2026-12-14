@@ -51,22 +51,29 @@ def preparar_clientes(cli: pd.DataFrame) -> pd.DataFrame:
     return cli
 
 
-def vendas_por_mes(cli: pd.DataFrame, vendas: pd.DataFrame, col_valor: str) -> pd.DataFrame:
-    """Uma linha por cod_cliente com as colunas Jan..Dez e Total.
-    Usa o código do cliente; vendas sem código (carga antiga, SII) são ligadas pelo nome,
-    quando o nome é único no cadastro."""
-    vazio = pd.DataFrame(columns=["cod_cliente", *MESES, "Total"])
+def ligar_clientes(cli: pd.DataFrame, vendas: pd.DataFrame) -> pd.DataFrame:
+    """Põe o código do cliente do cadastro em cada venda. Usa o código que veio da carga;
+    vendas sem código (carga antiga, SII) são ligadas pelo nome, quando o nome é único no cadastro."""
     if vendas is None or vendas.empty:
-        return vazio
+        return pd.DataFrame(columns=["cod_cliente", "cliente", "emissao", "nota_fiscal", "familia",
+                                     "valor_brl", "valor_usd"])
     v = vendas.copy()
     v["cod_cliente"] = v["cod_cliente"].astype("string").str.strip().str.replace(r"\.0$", "", regex=True)
     nomes = cli.drop_duplicates("cliente", keep=False).set_index("cliente")["cod_cliente"]
     sem_cod = v["cod_cliente"].isna() | v["cod_cliente"].eq("")
     v.loc[sem_cod, "cod_cliente"] = v.loc[sem_cod, "cliente"].fillna("").str.strip().str.upper().map(nomes)
-    v = v[v["cod_cliente"].notna()]
+    v = v[v["cod_cliente"].notna()].copy()
+    v["cod_cliente"] = v["cod_cliente"].astype(str)
+    v["emissao"] = pd.to_datetime(v["emissao"])
+    return v
+
+
+def vendas_por_mes(vendas: pd.DataFrame, col_valor: str, ano: int) -> pd.DataFrame:
+    """Uma linha por cod_cliente com as colunas Jan..Dez e Total do ano (vendas já ligadas)."""
+    v = vendas[vendas["emissao"].dt.year == ano] if not vendas.empty else vendas
     if v.empty:
-        return vazio
-    v["mes"] = pd.to_datetime(v["emissao"]).dt.month
+        return pd.DataFrame(columns=["cod_cliente", *MESES, "Total"])
+    v = v.assign(mes=v["emissao"].dt.month)
     t = v.pivot_table(index="cod_cliente", columns="mes", values=col_valor, aggfunc="sum", fill_value=0.0)
     t = t.reindex(columns=range(1, 13), fill_value=0.0)
     t.columns = MESES
@@ -74,10 +81,10 @@ def vendas_por_mes(cli: pd.DataFrame, vendas: pd.DataFrame, col_valor: str) -> p
     return t.reset_index()
 
 
-def montar_carteira(cli: pd.DataFrame, vendas: pd.DataFrame, col_valor: str) -> pd.DataFrame:
-    """Tabela do relatório: cadastro + vendas mensais, ordenada por vendedor e cliente
-    (o ORDER BY MAX(AM), MAX(C) da planilha)."""
-    meses = vendas_por_mes(cli, vendas, col_valor)
+def montar_carteira(cli: pd.DataFrame, vendas: pd.DataFrame, col_valor: str, ano: int) -> pd.DataFrame:
+    """Tabela do relatório: cadastro + vendas mensais do ano, ordenada por vendedor e cliente
+    (o ORDER BY MAX(AM), MAX(C) da planilha). `vendas` já passou por ligar_clientes."""
+    meses = vendas_por_mes(vendas, col_valor, ano)
     t = cli.merge(meses, on="cod_cliente", how="left")
     t[[*MESES, "Total"]] = t[[*MESES, "Total"]].astype(float).fillna(0.0).round(2)
     return t.sort_values(["vendedor", "cliente"]).reset_index(drop=True)
