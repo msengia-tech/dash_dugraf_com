@@ -159,3 +159,50 @@ def ultima_atualizacao_vendas() -> pd.Timestamp | None:
     if t is None or pd.isna(t):
         return None
     return t.tz_convert("America/Sao_Paulo") if t.tzinfo is not None else t
+
+
+@st.cache_data(ttl=600)
+def _ler_ultimas_atualizacoes(modo: str) -> dict:
+    """Por origem (BRASIL / MEXICO): data da última NF, do último pedido e hora da última carga."""
+    if modo == "demo":
+        agora = pd.Timestamp.now(tz="America/Sao_Paulo").floor("min")
+        hoje = agora.normalize().tz_localize(None)
+        return {
+            "BRASIL": {"venda": hoje, "pedido": hoje, "carga_vendas": agora, "carga_pedidos": agora},
+            "MEXICO": {"venda": hoje - pd.Timedelta(days=1), "pedido": None,
+                       "carga_vendas": agora - pd.Timedelta(hours=3), "carga_pedidos": None},
+        }
+    res = {o: {"venda": None, "pedido": None, "carga_vendas": None, "carga_pedidos": None}
+           for o in ("BRASIL", "MEXICO")}
+    consultas = {
+        "venda": "SELECT origem, max(emissao) FROM vw_vendas_painel GROUP BY origem",
+        "carga_vendas": ("SELECT CASE WHEN fonte = 'JETACCESS' THEN 'MEXICO' ELSE 'BRASIL' END, max(fim) "
+                         "FROM log_carga WHERE fonte IN ('SENIOR', 'JETACCESS') GROUP BY 1"),
+        "pedido": "SELECT origem, max(emissao_pedido) FROM fato_pedidos GROUP BY origem",
+        "carga_pedidos": "SELECT origem, max(carregado_em) FROM fato_pedidos GROUP BY origem",
+    }
+    with get_engine().connect() as conn:
+        for campo, sql in consultas.items():
+            try:
+                linhas = conn.execute(text(sql)).fetchall()
+            except Exception:  # ex.: tabela de pedidos ainda sem GRANT
+                conn.rollback()
+                continue
+            for origem, valor in linhas:
+                if origem in res and valor is not None:
+                    res[origem][campo] = pd.Timestamp(valor)
+    return res
+
+
+def ultimas_atualizacoes() -> dict | None:
+    """Datas da última venda e do último pedido por origem, com a hora da carga (Brasília)."""
+    try:
+        res = _ler_ultimas_atualizacoes("demo" if usando_demo() else "banco")
+    except Exception:
+        return None
+    for d in res.values():
+        for campo in ("carga_vendas", "carga_pedidos"):
+            t = d.get(campo)
+            if t is not None and t.tzinfo is not None:
+                d[campo] = t.tz_convert("America/Sao_Paulo")
+    return res
