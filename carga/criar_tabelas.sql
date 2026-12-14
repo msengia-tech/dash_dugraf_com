@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS fato_vendas (
     chave_item     text        NOT NULL,   -- identifica o item da NF na fonte
     filial         text,
     nota_fiscal    text        NOT NULL,
+    cod_cliente    text,                   -- código do cliente no Senior (SII/México: vazio)
     emissao        date        NOT NULL,
     cliente        text,
     pais_cliente   text,
@@ -31,6 +32,14 @@ CREATE TABLE IF NOT EXISTS taxa_cambio (
     usd_brl  numeric NOT NULL           -- PTAX venda (Banco Central)
 );
 
+-- Cadastro de clientes do Senior (Analítico de Carteira). A carga do Senior troca tudo a cada rodada.
+CREATE TABLE IF NOT EXISTS dim_cliente (
+    cod_cliente text PRIMARY KEY, cliente text, razao_social text, cnpj text,
+    vendedor text, segmento text, pais text, uf text, cidade text, bairro text,
+    endereco text, complemento text, cep text, fone_1 text, fone_2 text, email text,
+    situacao text, tipo_mercado text, carregado_em timestamptz DEFAULT now()
+);
+
 -- NFs ou clientes que o painel deve ignorar (antes ficavam escritos no código)
 CREATE TABLE IF NOT EXISTS ajuste_exclusao (
     id           serial PRIMARY KEY,
@@ -52,13 +61,13 @@ CREATE TABLE IF NOT EXISTS log_carga (
 
 CREATE OR REPLACE VIEW vw_vendas_painel AS
 SELECT origem, filial, nota_fiscal, emissao, cliente, pais_cliente, representante,
-       segmento, familia, tipo, produto, qtde, unidade, m2, valor_usd, valor_brl
+       segmento, familia, tipo, produto, qtde, unidade, m2, valor_usd, valor_brl, cod_cliente
 FROM fato_vendas;
 
 -- Usuário que o Streamlit usa: só consegue LER.
 -- Troque a senha abaixo antes de rodar (e guarde-a: vai nos Secrets do Streamlit).
 CREATE ROLE painel_leitura WITH LOGIN PASSWORD 'TROQUE_ESTA_SENHA';
 GRANT USAGE ON SCHEMA public TO painel_leitura;
-GRANT SELECT ON vw_vendas_painel, ajuste_exclusao, log_carga, taxa_cambio TO painel_leitura;
+GRANT SELECT ON vw_vendas_painel, ajuste_exclusao, log_carga, taxa_cambio, dim_cliente TO painel_leitura;
 -- fato_pedidos é criada pela carga; depois da 1ª carga com pedidos rode:
 -- GRANT SELECT ON fato_pedidos TO painel_leitura;

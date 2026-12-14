@@ -114,3 +114,21 @@ O aviso amarelo de "dados fictícios" some e o painel passa a mostrar os número
    (Desde/Hasta) do relatório.
 
 Para conferir sem gravar: `venv\Scripts\python carga_mexico.py --teste`
+
+---
+
+## Analítico de Carteira (cadastro de clientes), a partir de dez/2026
+
+A carga do Senior agora também lê o **cadastro de clientes** (`senior_clientes.sql`) e grava o código do
+cliente em cada venda. Não precisa agendar nada novo: vem junto na carga das 11h50 e 17h30.
+
+1. Copie de novo para `C:\dugraf_carga` os arquivos da pasta `carga` do ZIP:
+   `carga_senior.py`, `senior_clientes.sql`, `senior_vendas.sql` e `senior_devolucoes.sql`.
+2. Confira sem gravar: `rodar_carga.bat --teste`. Ele cria também `teste_clientes_AAAAMMDD.csv`
+   (um cliente por linha, já sem os clientes do representante 1 "própria empresa").
+   Se o `carga.log` disser que não conseguiu ler o cadastro, rode
+   `venv\Scripts\python carga_senior.py --colunas E085CLI,E085HCL` e mande o resultado.
+3. Grave de verdade, refazendo o ano para todas as vendas ganharem o código do cliente:
+   `rodar_carga.bat --desde 2026-01-01`
+
+Se o cadastro falhar, as vendas são gravadas normalmente; só o Analítico de Carteira fica com a foto anterior.

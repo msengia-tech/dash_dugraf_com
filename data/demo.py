@@ -89,3 +89,45 @@ def gerar_pedidos_demo(seed: int = 11) -> pd.DataFrame:
             "valor_usd": usd, "valor_brl": round(usd * 5.4, 2), "carregado_em": hoje,
         })
     return pd.DataFrame(linhas)
+
+
+_UFS = {
+    "SP": ["SÃO PAULO", "CAMPINAS", "GUARULHOS"], "SC": ["JOINVILLE", "BLUMENAU"],
+    "MG": ["BELO HORIZONTE", "CONTAGEM"], "RS": ["PORTO ALEGRE", "CAXIAS DO SUL"],
+    "PE": ["RECIFE"], "BA": ["SALVADOR"], "GO": ["GOIÂNIA"], "PR": ["CURITIBA"],
+}
+
+
+def gerar_clientes_demo(seed: int = 13) -> pd.DataFrame:
+    """Cadastro de clientes FICTÍCIO (mesmas colunas de dim_cliente).
+    Os 60 primeiros têm o mesmo nome dos clientes das vendas fictícias; o resto nunca comprou."""
+    rng = np.random.default_rng(seed)
+    vendas = gerar_vendas_demo()
+    vendas = vendas[vendas["origem"] == "BRASIL"]
+    pais = vendas.groupby("cliente")["pais_cliente"].first()
+    linhas = []
+    for i in range(1, 91):
+        nome = f"CLIENTE BR {i:03d}"
+        p = pais.get(nome, "BRASIL")
+        uf = rng.choice(list(_UFS)) if p == "BRASIL" else "EX"
+        linhas.append({
+            "cod_cliente": str(1000 + i),
+            "cliente": nome,
+            "razao_social": f"{nome} INDÚSTRIA GRÁFICA LTDA",
+            "cnpj": f"00.000.{i:03d}/0001-00",
+            "vendedor": f"REPRESENTANTE BR {int(rng.integers(1, 9))}",
+            "segmento": rng.choice(_SEGMENTOS, p=[.45, .1, .15, .2, .1]),
+            "pais": p,
+            "uf": uf,
+            "cidade": rng.choice(_UFS[uf]) if uf != "EX" else "CAPITAL",
+            "bairro": "CENTRO",
+            "endereco": f"RUA EXEMPLO {i}",
+            "complemento": "" if i % 3 else "SALA 2",
+            "cep": f"00000-{i:03d}",
+            "fone_1": f"(11) 0000-{i:04d}",
+            "fone_2": "",
+            "email": f"compras{i}@exemplo.com",
+            "situacao": "A",
+            "tipo_mercado": "I" if p == "BRASIL" else "E",
+        })
+    return pd.DataFrame(linhas)

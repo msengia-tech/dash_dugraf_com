@@ -10,6 +10,7 @@ SELECT
     ipv.NumNfv                                   AS nro_nf,
     ipv.SeqIpv                                   AS item,
     nfv.DatEmi                                   AS emissao,
+    nfv.CodCli                                   AS cod_cliente,
     cli.ApeCli                                   AS cliente,
     cli.TipMer                                   AS tipo_mercado,   -- I interno / E externo
     cli.SigUfs                                   AS uf,

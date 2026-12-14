@@ -33,6 +33,9 @@ COLUNAS_FATO = [
     "cliente", "pais_cliente", "representante", "segmento", "familia", "tipo",
     "produto", "qtde", "unidade", "m2", "valor_brl", "valor_usd", "taxa_usd",
 ]
+# O Senior também grava o código do cliente (para o Analítico de Carteira).
+# SII e México não têm esse código: a coluna fica vazia nessas linhas.
+COLUNAS_FATO_SENIOR = COLUNAS_FATO + ["cod_cliente"]
 
 
 # ---------------------------------------------------------------- leitura
@@ -104,6 +107,18 @@ def _consultar(conn, arquivo: str, **params) -> pd.DataFrame:
     return pd.DataFrame(cur.fetchall(), columns=colunas)
 
 
+def ler_clientes() -> pd.DataFrame | None:
+    """Cadastro de clientes. Se falhar, a carga de vendas segue normalmente."""
+    try:
+        with _conectar_oracle() as conn:
+            cli = _consultar(conn, "senior_clientes.sql")
+        log.info("Senior: %s linhas de cadastro de clientes (cliente x filial)", len(cli))
+        return cli
+    except Exception:
+        log.exception("Não consegui ler o cadastro de clientes; o Analítico de Carteira fica com a foto anterior")
+        return None
+
+
 def ler_senior(data_ini: dt.date) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Vendas desde data_ini + TODAS as devoluções/estornos (são poucas e podem
     chegar meses depois da venda, por isso relemos todas a cada carga)."""
@@ -140,7 +155,7 @@ def ler_ptax(data_ini: dt.date, data_fim: dt.date) -> pd.DataFrame:
 # ---------------------------------------------------------------- transformação
 def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
-        return pd.DataFrame(columns=COLUNAS_FATO)
+        return pd.DataFrame(columns=COLUNAS_FATO_SENIOR)
     df = df.copy()
     df["emissao"] = pd.to_datetime(df["emissao"]).dt.normalize()
     for c in ("qtde", "valor_brl", "largura", "comprimento"):
@@ -192,7 +207,72 @@ def transformar(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
     df["emissao"] = df["emissao"].dt.date
     for c in ("cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade"):
         df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
-    return df[COLUNAS_FATO]
+    df["cod_cliente"] = _codigo(df["cod_cliente"]) if "cod_cliente" in df.columns else None
+    return df[COLUNAS_FATO_SENIOR]
+
+
+def _codigo(s: pd.Series) -> pd.Series:
+    """Código numérico do Senior como texto, sem ".0" (1175.0 -> "1175")."""
+    n = pd.to_numeric(s, errors="coerce")
+    return n.map(lambda v: str(int(v)) if pd.notna(v) else None)
+
+
+def _so_digitos(s: pd.Series, tamanho: int) -> pd.Series:
+    n = pd.to_numeric(s, errors="coerce")
+    return n.map(lambda v: str(int(v)).zfill(tamanho) if pd.notna(v) and v > 0 else "")
+
+
+def _fmt_cnpj(s: pd.Series) -> pd.Series:
+    """CgcCpf vem como número: 14 dígitos = CNPJ, até 11 = CPF."""
+    def f(v):
+        n = pd.to_numeric(v, errors="coerce")
+        if pd.isna(n) or n <= 0:
+            return ""
+        d = str(int(n))
+        if len(d) <= 11:
+            d = d.zfill(11)
+            return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+        d = d.zfill(14)
+        return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+    return s.map(f)
+
+
+COLUNAS_CLIENTES = [
+    "cod_cliente", "cliente", "razao_social", "cnpj", "vendedor", "segmento", "pais",
+    "uf", "cidade", "bairro", "endereco", "complemento", "cep", "fone_1", "fone_2",
+    "email", "situacao", "tipo_mercado",
+]
+
+
+def transformar_clientes(df: pd.DataFrame) -> pd.DataFrame:
+    """Analítico de Carteira: um cliente por linha, igual à consulta da aba db_clientes:
+    tira as linhas do representante 1 ("própria empresa") e junta as filiais do cliente
+    pegando o maior valor de cada coluna (o MAX da planilha)."""
+    if df.empty:
+        return pd.DataFrame(columns=COLUNAS_CLIENTES)
+    df = df.copy()
+    df["cod_rep"] = pd.to_numeric(df["cod_rep"], errors="coerce")
+    df = df[df["cod_rep"].ne(1)]  # K <> '1' (cliente sem representante fica)
+    df["cod_cliente"] = _codigo(df["cod_cliente"])
+    df = df[df["cod_cliente"].notna()]
+
+    externo = df["tipo_mercado"].fillna("").str.upper().eq("E") | df["uf"].fillna("").str.upper().eq("EX")
+    df["pais"] = "BRASIL"
+    nome_pais = df["nome_pais"].fillna(df["cod_pais"]).fillna("EXTERIOR").astype(str)
+    df.loc[externo, "pais"] = nome_pais[externo]
+    df["cnpj"] = _fmt_cnpj(df["cnpj"])
+    cep = _so_digitos(df["cep"], 8)
+    df["cep"] = cep.where(cep.eq(""), cep.str[:5] + "-" + cep.str[5:])
+    for c in COLUNAS_CLIENTES:
+        if c not in ("cod_cliente",):
+            df[c] = df[c].fillna("").astype(str).str.strip()
+    for c in ("cliente", "vendedor", "segmento", "pais", "uf", "cidade"):
+        df[c] = df[c].str.upper()
+    # vazio perde do valor preenchido no MAX; só depois vira "NÃO INFORMADO"
+    agg = df.groupby("cod_cliente", as_index=False)[COLUNAS_CLIENTES[1:]].max()
+    for c in ("cliente", "vendedor", "segmento", "pais", "uf", "cidade"):
+        agg[c] = agg[c].replace("", "NÃO INFORMADO")
+    return agg[COLUNAS_CLIENTES]
 
 
 COLUNAS_PEDIDOS = [
@@ -245,6 +325,25 @@ def transformar_pedidos(df: pd.DataFrame, ptax: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- gravação
+CRIAR_CLIENTES = """
+ALTER TABLE fato_vendas ADD COLUMN IF NOT EXISTS cod_cliente text;
+CREATE OR REPLACE VIEW vw_vendas_painel AS
+SELECT origem, filial, nota_fiscal, emissao, cliente, pais_cliente, representante,
+       segmento, familia, tipo, produto, qtde, unidade, m2, valor_usd, valor_brl, cod_cliente
+FROM fato_vendas;
+CREATE TABLE IF NOT EXISTS dim_cliente (
+    cod_cliente text PRIMARY KEY, cliente text, razao_social text, cnpj text,
+    vendedor text, segmento text, pais text, uf text, cidade text, bairro text,
+    endereco text, complemento text, cep text, fone_1 text, fone_2 text, email text,
+    situacao text, tipo_mercado text, carregado_em timestamptz DEFAULT now()
+);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    GRANT SELECT ON dim_cliente, vw_vendas_painel TO painel_leitura;
+  END IF;
+END $$;
+"""
+
 CRIAR_FATO_PEDIDOS = """
 CREATE TABLE IF NOT EXISTS fato_pedidos (
     origem text NOT NULL, chave_item text PRIMARY KEY, nro_pedido text, filial text,
@@ -263,7 +362,7 @@ END $$;
 """
 
 def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax: pd.DataFrame,
-           data_ini: dt.date, inicio: dt.datetime) -> None:
+           data_ini: dt.date, inicio: dt.datetime, clientes: pd.DataFrame | None = None) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -273,6 +372,7 @@ def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax:
             url = "postgresql+psycopg2://" + url[len(prefixo):]
     engine = create_engine(url, pool_pre_ping=True)
     with engine.begin() as conn:  # tudo numa transação: ou grava tudo, ou nada
+        conn.execute(text(CRIAR_CLIENTES))  # cod_cliente nas vendas + cadastro de clientes
         conn.execute(
             text("DELETE FROM fato_vendas WHERE sistema_fonte = 'SENIOR' AND emissao >= :d"),
             {"d": data_ini},
@@ -286,6 +386,11 @@ def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax:
         conn.execute(text(CRIAR_FATO_PEDIDOS))
         conn.execute(text("DELETE FROM fato_pedidos WHERE origem = 'BRASIL'"))
         pedidos.to_sql("fato_pedidos", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+
+        # cadastro de clientes: foto do momento (só troca se a leitura deu certo)
+        if clientes is not None and len(clientes):
+            conn.execute(text("DELETE FROM dim_cliente"))
+            clientes.to_sql("dim_cliente", conn, if_exists="append", index=False, method="multi", chunksize=2000)
 
         conn.execute(text("DELETE FROM taxa_cambio WHERE data >= :d"), {"d": ptax["data"].min().date()})
         ptax.assign(data=ptax["data"].dt.date).to_sql("taxa_cambio", conn, if_exists="append", index=False)
@@ -345,6 +450,8 @@ def main() -> int:
         fato = transformar(vendas, ptax)
         devol = transformar(devol_bruto, ptax)
         pedidos = transformar_pedidos(pedidos_bruto, ptax)
+        cli_bruto = ler_clientes()
+        clientes = transformar_clientes(cli_bruto) if cli_bruto is not None else None
         if a.teste:
             saida_p = PASTA / f"teste_pedidos_{hoje:%Y%m%d}.csv"
             pd.concat([pedidos_bruto.reset_index(drop=True),
@@ -355,8 +462,12 @@ def main() -> int:
             pd.concat([fato, devol]).to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
             log.info("TESTE: %s vendas + %s devoluções salvas em %s (nada foi gravado no banco)",
                      len(fato), len(devol), saida)
+            if clientes is not None:
+                saida_c = PASTA / f"teste_clientes_{hoje:%Y%m%d}.csv"
+                clientes.to_csv(saida_c, index=False, sep=";", encoding="utf-8-sig")
+                log.info("TESTE: %s clientes salvos em %s", len(clientes), saida_c)
         else:
-            gravar(fato, devol, pedidos, ptax, data_ini, inicio)
+            gravar(fato, devol, pedidos, ptax, data_ini, inicio, clientes)
         return 0
     except Exception:
         log.exception("A carga falhou")

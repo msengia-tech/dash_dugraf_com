@@ -21,6 +21,14 @@ Painel comercial único em Streamlit. Uma coluna `origem` separa Brasil e Méxic
 - **Faturamento pode ser comparado entre tudo**, em US$ ou R$ (escolha na barra lateral).
 - NFs e clientes que devem ser ignorados ficam na tabela `ajuste_exclusao` do banco, não no código.
 
+## Analítico de Carteira
+
+Página `pages/2_Analítico_de_Carteira.py`: um cliente por linha (cadastro do Senior, tabela `dim_cliente`),
+sem os clientes do representante 1 ("própria empresa", o `K <> '1'` da planilha), com as vendas do ano
+mês a mês e o total. Filtros por vendedor, região, UF, cidade, segmento, país, cliente e compra no ano.
+Baixa a tabela filtrada em PDF (ou um PDF por vendedor, num .zip), com a data da extração e a da
+última carga de vendas.
+
 ## Modo de teste
 
 Sem a seção `[database]` nos Secrets, o painel abre com **dados fictícios** e mostra um aviso amarelo. Sem `[auth]`, não pede login. O modelo dos Secrets está em `.streamlit/secrets.toml.example`.

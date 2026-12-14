@@ -8,12 +8,13 @@ import streamlit as st
 from sqlalchemy import text
 
 from .db import get_engine, tem_segredo
-from .demo import gerar_pedidos_demo, gerar_vendas_demo
+from .demo import gerar_clientes_demo, gerar_pedidos_demo, gerar_vendas_demo
 from .padronizacao import padronizar
 
 QUERIES = Path(__file__).resolve().parent.parent / "queries"
 QUERY_VENDAS = QUERIES / "vendas.sql"
 QUERY_PEDIDOS = QUERIES / "pedidos.sql"
+QUERY_CARTEIRA_VENDAS = QUERIES / "carteira_vendas.sql"
 
 
 def usando_demo() -> bool:
@@ -97,3 +98,64 @@ def carregar_peso() -> tuple[pd.DataFrame | None, str | None]:
         return _ler_peso("demo" if usando_demo() else "banco"), None
     except Exception as e:
         return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:200]
+
+
+# ---------------------------------------------------------------- Analítico de Carteira
+@st.cache_data(ttl=3600)
+def _ler_clientes(modo: str) -> pd.DataFrame:
+    if modo == "demo":
+        return gerar_clientes_demo()
+    with get_engine().connect() as conn:
+        return pd.read_sql_query(text("SELECT * FROM dim_cliente"), conn)
+
+
+def carregar_clientes() -> tuple[pd.DataFrame | None, str | None]:
+    """Cadastro de clientes do Senior (um por linha). Se não der para ler, (None, motivo)."""
+    try:
+        return _ler_clientes("demo" if usando_demo() else "banco"), None
+    except Exception as e:
+        return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
+
+
+@st.cache_data(ttl=3600)
+def _ler_vendas_carteira(modo: str, ano: int) -> pd.DataFrame:
+    """Vendas do Brasil no ano, com o código do cliente quando o banco já tiver."""
+    if modo == "demo":
+        df = gerar_vendas_demo()
+        df = df[(df["origem"] == "BRASIL") & (df["emissao"].dt.year == ano)]
+        return df.assign(cod_cliente=None)[["cod_cliente", "cliente", "emissao", "valor_brl", "valor_usd"]]
+    params = {"ini": f"{ano}-01-01", "fim": f"{ano + 1}-01-01"}
+    try:
+        with get_engine().connect() as conn:
+            df = pd.read_sql_query(text(QUERY_CARTEIRA_VENDAS.read_text(encoding="utf-8")), conn, params=params)
+    except Exception:
+        # banco ainda sem a coluna cod_cliente (carga antiga): liga as vendas pelo nome do cliente
+        sql = QUERY_CARTEIRA_VENDAS.read_text(encoding="utf-8").replace("v.cod_cliente", "NULL AS cod_cliente")
+        with get_engine().connect() as conn:
+            df = pd.read_sql_query(text(sql), conn, params=params)
+    df["emissao"] = pd.to_datetime(df["emissao"])
+    return df
+
+
+def carregar_vendas_carteira(ano: int) -> pd.DataFrame:
+    return _ler_vendas_carteira("demo" if usando_demo() else "banco", int(ano))
+
+
+@st.cache_data(ttl=600)
+def _ler_ultima_carga(modo: str):
+    if modo == "demo":
+        return pd.Timestamp.now(tz="America/Sao_Paulo")
+    with get_engine().connect() as conn:
+        fim = conn.execute(text("SELECT max(fim) FROM log_carga WHERE fonte = 'SENIOR'")).scalar()
+    return pd.Timestamp(fim) if fim is not None else None
+
+
+def ultima_atualizacao_vendas() -> pd.Timestamp | None:
+    """Data e hora (Brasília) da última carga de vendas do Senior."""
+    try:
+        t = _ler_ultima_carga("demo" if usando_demo() else "banco")
+    except Exception:
+        return None
+    if t is None or pd.isna(t):
+        return None
+    return t.tz_convert("America/Sao_Paulo") if t.tzinfo is not None else t
