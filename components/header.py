@@ -1,6 +1,9 @@
+import pandas as pd
 import streamlit as st
 from pathlib import Path
 import base64
+
+from data.loaders import ultimas_atualizacoes
 
 
 def show_header(titulo: str = "DASHBOARD DUGRAF - COMERCIAL"):
@@ -74,3 +77,47 @@ def show_header(titulo: str = "DASHBOARD DUGRAF - COMERCIAL"):
         """,
         unsafe_allow_html=True,
     )
+    barra_atualizacao()
+
+
+def _fmt_data(t) -> str:
+    return "-" if t is None or pd.isna(t) else f"{t:%d/%m/%Y}"
+
+
+def _fmt_carga(t) -> str:
+    return "" if t is None or pd.isna(t) else f" <span class='upd-carga'>(atualizado {t:%d/%m/%Y} às {t:%H:%M}h)</span>"
+
+
+def barra_atualizacao():
+    """Faixa abaixo do título: por país, a data da última venda e do último pedido
+    que estão no painel, com a data e hora da carga que os trouxe."""
+    dados = ultimas_atualizacoes()
+    if not dados:
+        return
+    blocos = []
+    for origem, nome, cor in (("BRASIL", "BRASIL", "#1f4e79"), ("MEXICO", "MÉXICO", "#1e6b3a")):
+        d = dados.get(origem) or {}
+        if d.get("venda") is None and d.get("pedido") is None:
+            continue
+        linhas = f"<div><b>Última venda em:</b> {_fmt_data(d.get('venda'))}{_fmt_carga(d.get('carga_vendas'))}</div>"
+        if d.get("pedido") is not None:
+            linhas += (f"<div><b>Último pedido em:</b> {_fmt_data(d.get('pedido'))}"
+                       f"{_fmt_carga(d.get('carga_pedidos'))}</div>")
+        blocos.append(f"<div class='upd-bloco'><div class='upd-titulo' style='background:{cor}'>{nome}</div>"
+                      f"<div class='upd-corpo'>{linhas}</div></div>")
+    if not blocos:
+        return
+    st.markdown(
+        """
+        <style>
+        .upd-faixa { display: flex; gap: 16px; flex-wrap: wrap; margin: 0 0 16px 0; }
+        .upd-bloco { flex: 1 1 320px; border: 1px solid rgba(250,250,250,0.15); border-radius: 6px; overflow: hidden; }
+        .upd-titulo { color: white; font-weight: 700; text-align: center; padding: 2px 8px; font-size: 14px; }
+        .upd-corpo { padding: 6px 12px; font-size: 14px; line-height: 1.6; }
+        .upd-carga { opacity: 0.7; font-size: 13px; }
+        </style>
+        """
+        + f"<div class='upd-faixa'>{''.join(blocos)}</div>",
+        unsafe_allow_html=True,
+    )
+

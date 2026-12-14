@@ -1,4 +1,4 @@
-streamlit>=1.46
+streamlit>=1.46,<1.62  # 1.62+ trocou o campo de data: só aplica a data ao sair do campo
 pandas
 plotly
 sqlalchemy
