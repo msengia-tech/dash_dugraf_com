@@ -3,7 +3,7 @@ import streamlit as st
 from pathlib import Path
 import base64
 
-from data.loaders import ultimas_atualizacoes
+from data.loaders import procurar_carga_nova, ultimas_atualizacoes
 
 
 def show_header(titulo: str = "DASHBOARD DUGRAF - COMERCIAL"):
@@ -78,6 +78,11 @@ def show_header(titulo: str = "DASHBOARD DUGRAF - COMERCIAL"):
         unsafe_allow_html=True,
     )
     barra_atualizacao()
+    # botão na área principal (no celular a barra lateral fica escondida)
+    if st.button("🔄 Atualizar dados", key="atualizar_dados",
+                 help="Procura uma carga nova no banco agora. Sem carga nova, os números não mudam."):
+        procurar_carga_nova()
+        st.rerun()
 
 
 def _fmt_data(t) -> str:

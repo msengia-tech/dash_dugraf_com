@@ -31,6 +31,12 @@ def _marca_ultima_carga() -> str:
         return f"{pd.Timestamp.now():%Y-%m-%d %H}h"
 
 
+def procurar_carga_nova() -> None:
+    """Botão "Atualizar dados": confere a última carga agora, sem esperar o minuto.
+    Se houver carga nova, a próxima leitura já traz os dados novos."""
+    _marca_ultima_carga.clear()
+
+
 def _modo() -> str:
     """Chave do cache dos dados: muda a cada carga nova, então o painel relê o banco
     logo depois de cada carga (em até 1 minuto), em vez de esperar o cache vencer."""
