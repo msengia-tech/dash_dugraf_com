@@ -10,7 +10,8 @@ A carga pega sempre o arquivo mais novo de cada um.
 Regras (iguais à planilha "Dashboard México v01 - JetAccess"):
   - medidas saem da DESCRIÇÃO do catálogo (P = produzidos, C = comprados): "1052x840MM" -> 1,052 x 0,840 m
   - comprado sem "LxC" (rolo): só tem a largura; se a unidade for M2, a quantidade já é o m², senão m² fica em branco
-  - histórico do MxApp (jan/2025 a set/2026): historico_mx_mxapp.csv na mesma pasta, já em US$ (sem IVA)
+  - histórico do MxApp (jan/2025 a set/2026): historico_mx_mxapp.csv na mesma pasta, já em US$ (total com IVA)
+  - valores COM IVA (16%), que é o que financeiro e comercial acompanham
   - Pesos -> US$ pela cotação do dia (FIX Banxico se houver BANXICO_TOKEN no .env; senão, Banco Central Europeu);
     US$ -> R$ pela PTAX do dia
 
@@ -37,6 +38,9 @@ warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 RE_LXC = re.compile(r"(\d+(?:\.\d+)?)\s*[xX]\s*(\d+(?:\.\d+)?)")
 RE_MM = re.compile(r"(?:^|.*\D)(\d+(?:\.\d+)?)\s*[mM]{2}")
 FAMILIA_MX = {"MANTILLA": "BLANQUETA", "PLACA": "CHAPA"}
+# O "Importe" do JetAccess vem SEM IVA (confirmado com o provedor em 14/12/2026).
+# Financeiro e comercial veem o faturado COM IVA (como o Brasil, que soma com IPI).
+IVA_MX = 1.16
 
 
 def _pasta() -> Path:
@@ -152,7 +156,8 @@ def transformar(df: pd.DataFrame, catalogo: pd.DataFrame, ptax: pd.DataFrame, us
     moeda = df["Moneda"].astype(str).str.upper().str.strip()
     em_dolar = moeda.str.startswith("USD") | moeda.str.startswith("DOL")
     # pesos -> US$ pela cotação do dia; US$ -> R$ pela PTAX do dia
-    df["valor_usd"] = df["Importe"].where(em_dolar, df["Importe"] / df["usd_mxn"]).round(2)
+    com_iva = df["Importe"] * IVA_MX
+    df["valor_usd"] = com_iva.where(em_dolar, com_iva / df["usd_mxn"]).round(2)
     df["taxa_usd"] = df["usd_brl"]
     df["valor_brl"] = (df["valor_usd"] * df["taxa_usd"]).round(2)
 
@@ -201,10 +206,11 @@ def ler_historico_mxapp() -> pd.DataFrame | None:
 
 def transformar_mxapp(h: pd.DataFrame, catalogo: pd.DataFrame, depara: pd.DataFrame | None,
                       ptax: pd.DataFrame) -> pd.DataFrame:
-    """MxApp (jan/2025 a set/2026): valores já em US$, sem IVA = Quantidade x ValorUnitario."""
+    """MxApp (jan/2025 a set/2026): valores já em US$; usa o total COM IVA da própria fatura (ValorTotalIVA)."""
     h = h.copy()
     h["qtde"] = _num(h["Quantidade"]).fillna(0.0)
-    h["valor_usd"] = (h["qtde"] * _num(h["ValorUnitario"]).fillna(0.0)).round(2)
+    sem_iva = h["qtde"] * _num(h["ValorUnitario"]).fillna(0.0)
+    h["valor_usd"] = _num(h["ValorTotalIVA"]).fillna(sem_iva * IVA_MX).round(2)
     h["m2"] = _num(h["m2"])
     h["emissao"] = pd.to_datetime(h["data_fatura"], dayfirst=True).dt.normalize()
     # tipo com o mesmo nome do JetAccess, pelo de-para MxApp -> JetAccess -> catálogo
