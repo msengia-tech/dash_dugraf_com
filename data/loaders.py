@@ -21,10 +21,28 @@ def usando_demo() -> bool:
     return not tem_segredo("database")
 
 
-@st.cache_data(ttl=3600)  # relê o banco no máximo a cada 1 hora
+@st.cache_data(ttl=60, show_spinner=False)
+def _marca_ultima_carga() -> str:
+    """Hora da última carga gravada (qualquer fonte). Olha o banco no máximo 1 vez por minuto."""
+    try:
+        with get_engine().connect() as conn:
+            return str(conn.execute(text("SELECT max(id) || '|' || max(fim) FROM log_carga")).scalar())
+    except Exception:  # sem acesso ao log: relê de hora em hora
+        return f"{pd.Timestamp.now():%Y-%m-%d %H}h"
+
+
+def _modo() -> str:
+    """Chave do cache dos dados: muda a cada carga nova, então o painel relê o banco
+    logo depois de cada carga (em até 1 minuto), em vez de esperar o cache vencer."""
+    if usando_demo():
+        return "demo"
+    return f"banco|{_marca_ultima_carga()}"
+
+
+@st.cache_data(ttl=6 * 3600, max_entries=3)
 def _ler_vendas_brutas(modo: str) -> pd.DataFrame:
-    # "modo" faz parte da chave do cache: trocar de fictício para banco
-    # (ou vice-versa) nunca reaproveita a tabela guardada do outro modo.
+    # "modo" faz parte da chave do cache: muda a cada carga nova (veja _modo) e ao trocar
+    # de fictício para banco, então nunca reaproveita uma tabela velha.
     if modo == "demo":
         df = gerar_vendas_demo()
     else:
@@ -38,10 +56,10 @@ def _ler_vendas_brutas(modo: str) -> pd.DataFrame:
 def carregar_vendas() -> pd.DataFrame:
     # A padronização fica FORA do cache: se as regras mudarem no código,
     # valem na hora, sem esperar o cache de 1 hora expirar.
-    return padronizar(_ler_vendas_brutas("demo" if usando_demo() else "banco"))
+    return padronizar(_ler_vendas_brutas(_modo()))
 
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=6 * 3600, max_entries=3)
 def _ler_pedidos_brutos(modo: str) -> pd.DataFrame:
     if modo == "demo":
         df = gerar_pedidos_demo()
@@ -57,12 +75,12 @@ def _ler_pedidos_brutos(modo: str) -> pd.DataFrame:
 def carregar_pedidos() -> tuple[pd.DataFrame | None, str | None]:
     """Carteira de pedidos em aberto. Devolve (tabela, aviso). Se falhar, (None, motivo)."""
     try:
-        return padronizar(_ler_pedidos_brutos("demo" if usando_demo() else "banco")), None
+        return padronizar(_ler_pedidos_brutos(_modo())), None
     except Exception as e:  # o faturamento continua aparecendo mesmo sem pedidos
         return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
 
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=6 * 3600, max_entries=3)
 def _ler_ptax(modo: str) -> pd.DataFrame:
     if modo == "demo":
         return pd.DataFrame(columns=["data", "usd_brl"])
@@ -76,12 +94,12 @@ def _ler_ptax(modo: str) -> pd.DataFrame:
 def carregar_ptax() -> pd.DataFrame | None:
     """PTAX diária (R$ por US$). None se o banco não deixar ler."""
     try:
-        return _ler_ptax("demo" if usando_demo() else "banco")
+        return _ler_ptax(_modo())
     except Exception:
         return None
 
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=6 * 3600, max_entries=3)
 def _ler_peso(modo: str) -> pd.DataFrame:
     if modo == "demo":
         return pd.DataFrame(columns=["data", "usd_mxn"])
@@ -95,13 +113,13 @@ def _ler_peso(modo: str) -> pd.DataFrame:
 def carregar_peso() -> tuple[pd.DataFrame | None, str | None]:
     """Pesos mexicanos por dólar, por dia. Se não der para ler, (None, motivo)."""
     try:
-        return _ler_peso("demo" if usando_demo() else "banco"), None
+        return _ler_peso(_modo()), None
     except Exception as e:
         return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:200]
 
 
 # ---------------------------------------------------------------- Analítico de Carteira
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=6 * 3600, max_entries=3)
 def _ler_clientes(modo: str) -> pd.DataFrame:
     if modo == "demo":
         return gerar_clientes_demo()
@@ -112,12 +130,12 @@ def _ler_clientes(modo: str) -> pd.DataFrame:
 def carregar_clientes() -> tuple[pd.DataFrame | None, str | None]:
     """Cadastro de clientes do Senior (um por linha). Se não der para ler, (None, motivo)."""
     try:
-        return _ler_clientes("demo" if usando_demo() else "banco"), None
+        return _ler_clientes(_modo()), None
     except Exception as e:
         return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
 
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=6 * 3600, max_entries=3)
 def _ler_vendas_carteira(modo: str, ano: int) -> pd.DataFrame:
     """Vendas do Brasil do ano e dos 2 anteriores (os indicadores de churn, risco, novos e
     recuperados olham para trás), com o código do cliente quando o banco já tiver."""
@@ -140,10 +158,10 @@ def _ler_vendas_carteira(modo: str, ano: int) -> pd.DataFrame:
 
 
 def carregar_vendas_carteira(ano: int) -> pd.DataFrame:
-    return _ler_vendas_carteira("demo" if usando_demo() else "banco", int(ano))
+    return _ler_vendas_carteira(_modo(), int(ano))
 
 
-@st.cache_data(ttl=600)
+@st.cache_data(ttl=6 * 3600, max_entries=3)
 def _ler_ultima_carga(modo: str):
     if modo == "demo":
         return pd.Timestamp.now(tz="America/Sao_Paulo")
@@ -155,7 +173,7 @@ def _ler_ultima_carga(modo: str):
 def ultima_atualizacao_vendas() -> pd.Timestamp | None:
     """Data e hora (Brasília) da última carga de vendas do Senior."""
     try:
-        t = _ler_ultima_carga("demo" if usando_demo() else "banco")
+        t = _ler_ultima_carga(_modo())
     except Exception:
         return None
     if t is None or pd.isna(t):
@@ -163,7 +181,7 @@ def ultima_atualizacao_vendas() -> pd.Timestamp | None:
     return t.tz_convert("America/Sao_Paulo") if t.tzinfo is not None else t
 
 
-@st.cache_data(ttl=600)
+@st.cache_data(ttl=6 * 3600, max_entries=3)
 def _ler_ultimas_atualizacoes(modo: str) -> dict:
     """Por origem (BRASIL / MEXICO): data da última NF, do último pedido e hora da última carga."""
     if modo == "demo":
@@ -199,7 +217,7 @@ def _ler_ultimas_atualizacoes(modo: str) -> dict:
 def ultimas_atualizacoes() -> dict | None:
     """Datas da última venda e do último pedido por origem, com a hora da carga (Brasília)."""
     try:
-        res = _ler_ultimas_atualizacoes("demo" if usando_demo() else "banco")
+        res = _ler_ultimas_atualizacoes(_modo())
     except Exception:
         return None
     for d in res.values():

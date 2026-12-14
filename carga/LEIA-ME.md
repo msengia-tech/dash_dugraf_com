@@ -60,16 +60,21 @@ rodar_carga.bat --desde 2025-01-01
 
 Depois disso, cada carga relê só os últimos 60 dias.
 
-## 8. Agendar 11h50 e 17h30 (uma vez)
+## 8. Agendar a carga de hora em hora (uma vez)
 
-No Prompt de Comando:
+1. Dê dois cliques em `agendar_carga.bat` (em `C:\dugraf_carga`). Ele cria a tarefa **"Dugraf Carga horaria"**,
+   que roda de hora em hora, das 8h às 18h, de segunda a sexta.
+2. Se você já tinha os agendamentos antigos, apague-os para não rodar em dobro: no Prompt de Comando,
+   ```
+   schtasks /Delete /TN "Dugraf Carga 11h50" /F
+   schtasks /Delete /TN "Dugraf Carga 17h30" /F
+   ```
 
-```
-schtasks /Create /TN "Dugraf Carga 11h50" /TR "C:\dugraf_carga\rodar_carga.bat" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 11:50
-schtasks /Create /TN "Dugraf Carga 17h30" /TR "C:\dugraf_carga\rodar_carga.bat" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 17:30
-```
+O painel relê o banco em até 1 minuto depois de cada carga.
 
-Para conferir ou apagar depois: abra o **Agendador de Tarefas** do Windows.
+Para conferir: abra o **Agendador de Tarefas** do Windows, procure "Dugraf Carga horaria" e veja
+"Resultado da última execução" (0x0 = deu certo). O detalhe de cada rodada fica no `carga.log`.
+O PC precisa estar ligado, com você conectado e a VPN ativa.
 
 ## 9. Ligar o painel no banco
 
