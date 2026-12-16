@@ -10,6 +10,7 @@ paginas = [
     st.Page("paginas/1_Análise_YTD.py", title="Análise YTD"),
     st.Page("paginas/2_Analítico_de_Carteira.py", title="Analítico de carteira"),
     st.Page("paginas/3_Estoque_por_Vendedor.py", title="Estoque por vendedor"),
+    st.Page("paginas/4_Analítico_de_SKU.py", title="Analítico de SKU"),
 ]
 
 st.navigation(paginas, position="top").run()

@@ -111,7 +111,86 @@ def gerar_estoque_demo(seed: int = 17) -> pd.DataFrame:
                 "qtde_estoque": est, "qtde_reserva": res, "qtde_bloqueada": 0.0,
                 "disponivel": est - res, "carregado_em": agora,
             })
+    linhas += _estoque_sku_demo(agora)
     return pd.DataFrame(linhas)
+
+
+# ---------------------------------------------------------------- Analítico de SKU (fictício)
+# Blanquetas inventadas: modelo, espessura e medidas (mm). A Bobina Ideal é a largura de bobina
+# que dá menos perda para cortar o SKU.
+_MODELOS_SKU = [("0100", 1.96), ("0200", 1.96), ("0300", 1.70), ("0400", 1.95)]
+_MEDIDAS_SKU = [(50, 1350), (360, 700), (520, 445), (590, 873), (700, 300), (900, 440), (1050, 860)]
+_BOBINAS = [1400, 1250, 1060]
+
+
+def _skus_demo() -> list[dict]:
+    skus = []
+    for m, (modelo, esp) in enumerate(_MODELOS_SKU):
+        for k, (lar, com) in enumerate(_MEDIDAS_SKU):
+            if (m + k) % 4 == 3:
+                continue  # nem todo modelo tem todas as medidas
+            bob = next((b for b in _BOBINAS if b % lar < 120 or b - lar < 120), _BOBINAS[0])
+            skus.append({
+                "cod_produto": f"P0{modelo}{k + 1:04d}", "produto": f"BLANQUETA MODELO {modelo} {esp:.2f}MM - {lar}X{com}",
+                "unidade": "UN", "cod_origem": "011", "familia": "BLANQUETA", "tipo": modelo, "modelo": modelo,
+                "largura": lar / 1000, "comprimento": com / 1000, "espessura": esp,
+                "bobina_ideal": f"BOB-{modelo}-{bob}", "desc_bobina_ideal": f"BOBINA MODELO {modelo} {esp:.2f}MM {bob}MM",
+            })
+    return skus
+
+
+def gerar_produtos_demo() -> pd.DataFrame:
+    """Cadastro FICTÍCIO dos produtos acabados (mesmas colunas de dim_produto)."""
+    return pd.DataFrame(_skus_demo())
+
+
+def gerar_saidas_sku_demo(seed: int = 23) -> pd.DataFrame:
+    """Saídas FICTÍCIAS por produto x cliente x mês (mesmas colunas de fato_saida_sku)."""
+    rng = np.random.default_rng(seed)
+    hoje = pd.Timestamp.today().normalize()
+    meses = pd.period_range(pd.Period(f"{hoje.year - 2}-01", "M"), hoje.to_period("M"), freq="M")
+    linhas = []
+    for i, sku in enumerate(_skus_demo()):
+        ritmo = float(rng.choice([0.0, 2.0, 6.0, 15.0, 40.0], p=[.08, .3, .3, .22, .1]))
+        tendencia = float(rng.uniform(-0.03, 0.04))  # alguns crescem, outros caem
+        for n_cli in rng.choice(np.arange(1, 61), size=int(rng.integers(1, 5)), replace=False):
+            peso = float(rng.uniform(0.2, 1.0))
+            for j, mes in enumerate(meses):
+                if rng.random() < 0.45:
+                    continue  # cliente não compra todo mês
+                media = ritmo * peso * max(0.1, 1 + tendencia * (j - len(meses)))
+                qtde = float(rng.poisson(media)) if media else 0.0
+                if qtde <= 0:
+                    continue
+                ultimo_dia = min(hoje.day, 28) if mes == hoje.to_period("M") else 28
+                ultima = mes.to_timestamp() + pd.Timedelta(days=int(rng.integers(0, ultimo_dia)))
+                linhas.append({
+                    "cod_produto": sku["cod_produto"], "cod_cliente": str(1000 + int(n_cli)),
+                    "cliente": f"CLIENTE BR {int(n_cli):03d}", "segmento": _SEGMENTOS[int(n_cli) % 4],
+                    "ano": mes.year, "mes": mes.month, "qtde": qtde, "nfs": int(rng.integers(1, 3)),
+                    "ultima_saida": ultima, "carregado_em": hoje,
+                })
+    return pd.DataFrame(linhas)
+
+
+def _estoque_sku_demo(agora: pd.Timestamp, seed: int = 29) -> list[dict]:
+    """Estoque FICTÍCIO dos SKUs acima: alguns zerados, outros com excesso."""
+    rng = np.random.default_rng(seed)
+    saidas = gerar_saidas_sku_demo()
+    media = saidas.groupby("cod_produto")["qtde"].sum() / 36  # ~ média mensal fictícia
+    linhas = []
+    for sku in _skus_demo():
+        cobertura = float(rng.choice([0.0, 0.5, 1.5, 3.0, 5.0, 12.0], p=[.12, .15, .18, .25, .15, .15]))
+        est = float(round(cobertura * media.get(sku["cod_produto"], 2.0)))
+        if est <= 0:
+            continue
+        linhas.append({
+            "cod_produto": sku["cod_produto"], "produto": sku["produto"], "deposito": "1-100",
+            "cod_origem": "011", "familia": "BLANQUETA", "tipo": sku["tipo"], "unidade": "UN",
+            "qtde_estoque": est, "qtde_reserva": 0.0, "qtde_bloqueada": 0.0, "disponivel": est,
+            "carregado_em": agora,
+        })
+    return linhas
 
 
 def gerar_cliente_produto_demo(seed: int = 19) -> pd.DataFrame:

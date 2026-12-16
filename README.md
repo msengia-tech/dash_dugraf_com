@@ -40,6 +40,23 @@ Soma os depósitos (a planilha pegava o primeiro que o PROCX achava) e mostra ca
 Filtros: ano a partir do qual o cliente pediu, vendedor, família, depósito, cliente e produto; baixa em CSV, em PDF
 ou um PDF por vendedor (.zip).
 
+## Analítico de SKU
+
+Página `paginas/4_Analítico_de_SKU.py`, para o gerente de operações (manter o estoque no mínimo sem faltar
+para os clientes). Lê o cadastro dos produtos acabados (`dim_produto`, com a **Bobina Ideal** = campo
+`CodRef` do E075PRO) e as saídas por SKU x cliente x mês (`fato_saida_sku`, vendas faturadas desde 1º de
+janeiro de 2 anos atrás). Cálculos em `transforms/analitico_sku.py`.
+
+- **Período das saídas** (mês inicial e final, padrão: últimos 12 meses fechados): média mensal = total ÷ nº de meses.
+- **Farol de criticidade**: cobertura = estoque disponível ÷ média mensal. 🔴 menor que o prazo de reposição,
+  🟡 menor que prazo + segurança, 🟢 ok, 🔵 acima do limite de excesso, ⚪ tem estoque e não saiu no período
+  (fica para a gestão de slow moving). As regras (prazo, segurança, meses por compra, excesso e qual média usar)
+  ficam na barra lateral. Sugestão de compra = (prazo + segurança + meses por compra) × média − estoque.
+- **Saídas por cliente**: a tabela da planilha (ramo, produto, modelo, código, descrição, largura, fibra,
+  espessura, bobina ideal, cliente e um mês por coluna), em quantidade ou m².
+- **Compra por bobina ideal**: soma em m² da sugestão de compra de cada bobina.
+- **Detalhe do SKU**: saída mês a mês com a média usada no farol.
+
 ## Modo de teste
 
 Sem a seção `[database]` nos Secrets, o painel abre com **dados fictícios** e mostra um aviso amarelo. Sem `[auth]`, não pede login. O modelo dos Secrets está em `.streamlit/secrets.toml.example`.
