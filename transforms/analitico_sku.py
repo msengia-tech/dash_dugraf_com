@@ -166,19 +166,25 @@ def farol_por_sku(saidas: pd.DataFrame, prod: pd.DataFrame, estoque: pd.DataFram
 
 
 def compra_por_bobina(farol: pd.DataFrame) -> pd.DataFrame:
-    """Quanto comprar de cada Bobina Ideal (soma em m² dos SKUs que pedem compra)."""
+    """Quanto comprar de cada Bobina Ideal, separado por tipo de produto e espessura
+    (a mesma largura de bobina existe em vários tipos): soma em m² dos SKUs que pedem compra."""
+    colunas = ["familia", "tipo", "espessura", "bobina_ideal", "desc_bobina_ideal", "skus", "comprar_ja",
+               "sugestao_m2", "media_m2", "skus_sem_medida"]
     f = farol[farol["sugestao"] > 0].copy()
     if f.empty:
-        return pd.DataFrame(columns=["bobina_ideal", "desc_bobina_ideal", "skus", "comprar_ja",
-                                     "sugestao_m2", "media_m2", "skus_sem_medida"])
+        return pd.DataFrame(columns=colunas)
     f["bobina_ideal"] = f["bobina_ideal"].replace("", "SEM BOBINA IDEAL")
+    for c in ("familia", "tipo"):
+        f[c] = f[c].fillna("").astype(str).replace("", "NÃO INFORMADO")
+    f["espessura"] = f["espessura"].round(2).fillna(0.0)  # 0 = sem espessura (o groupby descartaria vazio)
     f["media_m2"] = f["media_ref"] * f["m2_un"]
-    g = f.groupby("bobina_ideal", as_index=False).agg(
+    g = f.groupby(["familia", "tipo", "espessura", "bobina_ideal"], as_index=False).agg(
         desc_bobina_ideal=("desc_bobina_ideal", "first"), skus=("cod_produto", "nunique"),
         comprar_ja=("farol", lambda x: int((x == FAROIS[0]).sum())),
         sugestao_m2=("sugestao_m2", "sum"), media_m2=("media_m2", "sum"),
         skus_sem_medida=("m2_un", lambda x: int(x.isna().sum())))
-    return g.sort_values(["comprar_ja", "sugestao_m2"], ascending=False).reset_index(drop=True)
+    g = g.sort_values(["familia", "tipo", "espessura", "sugestao_m2"], ascending=[True, True, True, False])
+    return g[colunas].reset_index(drop=True)
 
 
 def serie_mensal(saidas: pd.DataFrame, cod_produto: str) -> pd.DataFrame:
