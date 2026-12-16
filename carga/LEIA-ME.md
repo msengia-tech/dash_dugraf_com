@@ -165,3 +165,20 @@ em aberto). Para isso há uma consulta nova, `senior_cliente_produto.sql` (pedid
 1. Copie para `C:\dugraf_carga`: `carga_senior.py` e `senior_cliente_produto.sql`.
 2. `rodar_carga.bat --teste` cria também `teste_cliente_produto_AAAAMMDD.csv` (cliente x produto x ano).
 3. `rodar_carga.bat` para gravar.
+
+---
+
+## Analítico de SKU (Bobina Ideal e saídas por mês), a partir de dez/2026
+
+A carga do Senior agora também lê o **cadastro dos produtos acabados** (`senior_produtos.sql`, com a
+Bobina Ideal, que fica no campo `CodRef` do cadastro de produtos) e as **saídas por SKU x cliente x mês**
+(`senior_saidas_sku.sql`, desde 1º de janeiro de 2 anos atrás). Não precisa agendar nada novo.
+
+1. Copie de novo para `C:\dugraf_carga`: `carga_senior.py`, `senior_produtos.sql` e `senior_saidas_sku.sql`.
+2. Confira sem gravar: `rodar_carga.bat --teste`. Ele cria também `teste_produtos_AAAAMMDD.csv`
+   (confira as colunas largura, comprimento = fibra, espessura = AltPro e bobina_ideal) e `teste_saidas_sku_AAAAMMDD.csv`.
+   Se o `carga.log` disser que não conseguiu ler, rode `venv\Scripts\python carga_senior.py --colunas E075PRO`
+   e mande o resultado.
+3. Rode a carga normal (`rodar_carga.bat`). As tabelas novas são criadas sozinhas.
+
+Se essa leitura falhar, as vendas são gravadas normalmente; só a aba Analítico de SKU fica com a foto anterior.

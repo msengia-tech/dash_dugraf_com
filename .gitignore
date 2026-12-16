@@ -36,7 +36,7 @@ dist/
 # Carga local (senhas e saídas ficam só no PC)
 carga/.env
 carga/*.log
-carga/teste_carga_*.csv
+carga/teste_*.csv
 carga/venv/
 carga/instantclient_*/
 carga/*.zip

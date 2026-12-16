@@ -72,3 +72,4 @@ GRANT SELECT ON vw_vendas_painel, ajuste_exclusao, log_carga, taxa_cambio, dim_c
 -- fato_pedidos é criada pela carga; depois da 1ª carga com pedidos rode:
 -- GRANT SELECT ON fato_pedidos TO painel_leitura;
 -- fato_estoque também é criada pela carga (e já recebe o GRANT para painel_leitura).
+-- dim_produto e fato_saida_sku (Analítico de SKU) idem.

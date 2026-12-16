@@ -151,6 +151,27 @@ def ler_cliente_produto() -> pd.DataFrame | None:
         return None
 
 
+def _desde_saidas_sku() -> dt.date:
+    """Saídas por SKU: de 1º de janeiro de 2 anos atrás até hoje (dá para comparar com o ano passado)."""
+    return dt.date(dt.date.today().year - 2, 1, 1)
+
+
+def ler_sku() -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
+    """Cadastro dos produtos acabados (com a Bobina Ideal) e saídas por produto x cliente x mês
+    (aba Analítico de SKU). Se falhar, a carga de vendas segue normalmente."""
+    try:
+        with _conectar_oracle() as conn:
+            produtos = _consultar(conn, "senior_produtos.sql")
+            saidas = _consultar(conn, "senior_saidas_sku.sql", data_ini=_desde_saidas_sku())
+        log.info("Senior: %s produtos acabados no cadastro; %s linhas de saída produto x cliente x mês desde %s",
+                 len(produtos), len(saidas), _desde_saidas_sku())
+        return produtos, saidas
+    except Exception:
+        log.exception("Não consegui ler produtos/saídas por SKU; a aba Analítico de SKU fica com a foto anterior. "
+                      "Rode: venv\\Scripts\\python carga_senior.py --colunas E075PRO")
+        return None, None
+
+
 def ler_senior(data_ini: dt.date) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Vendas desde data_ini + TODAS as devoluções/estornos (são poucas e podem
     chegar meses depois da venda, por isso relemos todas a cada carga)."""
@@ -390,6 +411,73 @@ def transformar_cliente_produto(df: pd.DataFrame) -> pd.DataFrame:
     return df[COLUNAS_CLIENTE_PRODUTO]
 
 
+COLUNAS_PRODUTOS = [
+    "cod_produto", "produto", "unidade", "cod_origem", "familia", "tipo", "modelo",
+    "largura", "comprimento", "espessura", "bobina_ideal", "desc_bobina_ideal",
+]
+
+
+def _modelo(cod: pd.Series, tipo: pd.Series) -> pd.Series:
+    """Modelo do produto, como na planilha: P000640054 -> 0064 (2º ao 5º dígito do código).
+    Código fora desse padrão: usa a família do Senior sem " PROD" (628 PROD -> 628)."""
+    m = cod.str.extract(r"^[A-Z]\d(\d{4})\d{4}$", expand=False)
+    return m.fillna(tipo)
+
+
+def transformar_produtos(df: pd.DataFrame) -> pd.DataFrame:
+    """Um produto por linha: medidas (largura e fibra em metros), espessura e Bobina Ideal (CodRef)."""
+    if df.empty:
+        return pd.DataFrame(columns=COLUNAS_PRODUTOS)
+    df = df.copy()
+
+    def _col(nome: str) -> pd.Series:
+        return df[nome] if nome in df.columns else pd.Series([None] * len(df), index=df.index)
+
+    df["cod_produto"] = df["codpro"].astype(str).str.strip()
+    df["produto"] = _col("despro").fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    df["unidade"] = _col("unimed").fillna("").astype(str).str.strip().str.upper()
+    df["cod_origem"] = _col("codori").fillna("").astype(str).str.strip()
+    df["familia"] = (_col("origem_produto").astype("string").str.strip().str.split().str[0].str.upper()
+                     .fillna("NÃO INFORMADO"))
+    df["tipo"] = (_col("familia_senior").fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+                  .str.replace(r"\s+PROD(\s+(M2|UN))?\s*$", "", regex=True))
+    df["modelo"] = _modelo(df["cod_produto"].str.upper(), df["tipo"])
+    df["largura"] = pd.to_numeric(_col("larpro"), errors="coerce")
+    df["comprimento"] = pd.to_numeric(_col("compro"), errors="coerce")
+    # espessura em mm: campo AltPro do cadastro (se vier em metros, 0,00196, vira 1,96);
+    # sem AltPro, usa a da descrição ("1.96MM")
+    alt = pd.to_numeric(_col("altpro"), errors="coerce")
+    alt = alt.where(alt > 0)
+    alt = alt.where(alt >= 0.05, alt * 1000)
+    da_descricao = pd.to_numeric(
+        df["produto"].str.extract(r"(\d+[.,]\d+)\s*MM", expand=False).str.replace(",", "."), errors="coerce")
+    df["espessura"] = alt.fillna(da_descricao)
+    df["bobina_ideal"] = _col("codref").fillna("").astype(str).str.strip().str.upper()
+    df["desc_bobina_ideal"] = _col("desc_bobina_ideal").fillna("").astype(str).str.strip().str.upper()
+    return df.drop_duplicates("cod_produto")[COLUNAS_PRODUTOS]
+
+
+COLUNAS_SAIDAS_SKU = ["cod_produto", "cod_cliente", "cliente", "segmento", "ano", "mes", "qtde", "nfs",
+                      "ultima_saida"]
+
+
+def transformar_saidas_sku(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame(columns=COLUNAS_SAIDAS_SKU)
+    df = df.copy()
+    df["cod_produto"] = df["cod_produto"].astype(str).str.strip()
+    df["cod_cliente"] = _codigo(df["cod_cliente"])
+    for c in ("cliente", "segmento"):
+        df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    df["segmento"] = df["segmento"].replace({"NONE": "NÃO INFORMADO"})
+    for c in ("ano", "mes"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").astype("Int64")
+    df["qtde"] = pd.to_numeric(df["qtde"], errors="coerce").fillna(0.0)
+    df["nfs"] = pd.to_numeric(df["nfs"], errors="coerce").fillna(0).astype(int)
+    df["ultima_saida"] = pd.to_datetime(df["ultima_saida"], errors="coerce").dt.date
+    return df[COLUNAS_SAIDAS_SKU]
+
+
 def transformar_estoque(df: pd.DataFrame) -> pd.DataFrame:
     """Uma linha por produto e depósito. Disponível para faturar = estoque - reserva - bloqueio
     (critério do F211; a reserva é a dos pedidos já separados). Derivações do produto são somadas."""
@@ -479,9 +567,28 @@ DO $$ BEGIN
 END $$;
 """
 
+CRIAR_SKU = """
+CREATE TABLE IF NOT EXISTS dim_produto (
+    cod_produto text PRIMARY KEY, produto text, unidade text, cod_origem text, familia text, tipo text,
+    modelo text, largura numeric, comprimento numeric, espessura numeric, bobina_ideal text,
+    desc_bobina_ideal text, carregado_em timestamptz DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS fato_saida_sku (
+    cod_produto text, cod_cliente text, cliente text, segmento text, ano integer, mes integer,
+    qtde numeric, nfs integer, ultima_saida date, carregado_em timestamptz DEFAULT now()
+);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    GRANT SELECT ON dim_produto, fato_saida_sku TO painel_leitura;
+  END IF;
+END $$;
+"""
+
+
 def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax: pd.DataFrame,
            data_ini: dt.date, inicio: dt.datetime, clientes: pd.DataFrame | None = None,
-           estoque: pd.DataFrame | None = None, cliente_produto: pd.DataFrame | None = None) -> None:
+           estoque: pd.DataFrame | None = None, cliente_produto: pd.DataFrame | None = None,
+           produtos: pd.DataFrame | None = None, saidas_sku: pd.DataFrame | None = None) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -521,6 +628,17 @@ def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax:
             conn.execute(text("DELETE FROM fato_cliente_produto"))
             cliente_produto.to_sql("fato_cliente_produto", conn, if_exists="append", index=False,
                                    method="multi", chunksize=2000)
+
+        # Analítico de SKU: cadastro dos produtos e saídas por mês (fotos; só troca se a leitura deu certo)
+        if produtos is not None and len(produtos):
+            conn.execute(text(CRIAR_SKU))
+            conn.execute(text("DELETE FROM dim_produto"))
+            produtos.to_sql("dim_produto", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+        if saidas_sku is not None and len(saidas_sku):
+            conn.execute(text(CRIAR_SKU))
+            conn.execute(text("DELETE FROM fato_saida_sku"))
+            saidas_sku.to_sql("fato_saida_sku", conn, if_exists="append", index=False, method="multi",
+                              chunksize=2000)
 
         conn.execute(text("DELETE FROM taxa_cambio WHERE data >= :d"), {"d": ptax["data"].min().date()})
         ptax.assign(data=ptax["data"].dt.date).to_sql("taxa_cambio", conn, if_exists="append", index=False)
@@ -586,7 +704,18 @@ def main() -> int:
         estoque = transformar_estoque(est_bruto) if est_bruto is not None else None
         cp_bruto = ler_cliente_produto()
         cliente_produto = transformar_cliente_produto(cp_bruto) if cp_bruto is not None else None
+        pro_bruto, sai_bruto = ler_sku()
+        produtos = transformar_produtos(pro_bruto) if pro_bruto is not None else None
+        saidas_sku = transformar_saidas_sku(sai_bruto) if sai_bruto is not None else None
         if a.teste:
+            if produtos is not None:
+                saida_pr = PASTA / f"teste_produtos_{hoje:%Y%m%d}.csv"
+                produtos.to_csv(saida_pr, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+                log.info("TESTE: %s produtos (com Bobina Ideal) salvos em %s", len(produtos), saida_pr)
+            if saidas_sku is not None:
+                saida_s = PASTA / f"teste_saidas_sku_{hoje:%Y%m%d}.csv"
+                saidas_sku.to_csv(saida_s, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+                log.info("TESTE: %s linhas de saída por SKU salvas em %s", len(saidas_sku), saida_s)
             if cliente_produto is not None:
                 saida_cp = PASTA / f"teste_cliente_produto_{hoje:%Y%m%d}.csv"
                 cliente_produto.to_csv(saida_cp, index=False, sep=";", decimal=",", encoding="utf-8-sig")
@@ -609,7 +738,8 @@ def main() -> int:
                 clientes.to_csv(saida_c, index=False, sep=";", encoding="utf-8-sig")
                 log.info("TESTE: %s clientes salvos em %s", len(clientes), saida_c)
         else:
-            gravar(fato, devol, pedidos, ptax, data_ini, inicio, clientes, estoque, cliente_produto)
+            gravar(fato, devol, pedidos, ptax, data_ini, inicio, clientes, estoque, cliente_produto,
+                   produtos, saidas_sku)
         return 0
     except Exception:
         log.exception("A carga falhou")
