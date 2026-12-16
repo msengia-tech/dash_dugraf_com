@@ -257,17 +257,22 @@ with area_saidas:
 if aba_bobina is not None:
     with aba_bobina:
         st.markdown("Soma, em m², a sugestão de compra dos SKUs 🔴 e 🟡 de cada **Bobina Ideal** (a bobina que dá "
-                    "menos perda para cortar o SKU). m² de cada SKU = largura × fibra × quantidade.")
+                    "menos perda para cortar o SKU), separada por **produto, tipo e espessura**: a mesma largura de "
+                    "bobina serve a tipos diferentes. m² de cada SKU = largura × fibra × quantidade.")
         bob = compra_por_bobina(farol)
         if bob.empty:
             st.success("Nenhum SKU pedindo compra com esses filtros e regras.")
         else:
-            cols = {"bobina_ideal": "Bobina Ideal", "desc_bobina_ideal": "Descrição da Bobina", "skus": "SKUs",
-                    "comprar_ja": "🔴 Comprar já", "sugestao_m2": "Comprar (m²)", "media_m2": "Saída Média (m²/mês)",
+            cols = {"familia": "Produto", "tipo": "Tipo", "espessura": "Espessura", "bobina_ideal": "Bobina Ideal",
+                    "desc_bobina_ideal": "Descrição da Bobina", "skus": "SKUs", "comprar_ja": "🔴 Comprar já",
+                    "sugestao_m2": "Comprar (m²)", "media_m2": "Saída Média (m²/mês)",
                     "skus_sem_medida": "SKUs sem medida"}
+            if not bob["desc_bobina_ideal"].fillna("").astype(str).str.strip().any():
+                cols.pop("desc_bobina_ideal")  # a Bobina Ideal não é código de produto: coluna sempre vazia
             mostrar = bob[list(cols)].rename(columns=cols)
-            st.dataframe(mostrar.style.format(_n, subset=["Comprar (m²)", "Saída Média (m²/mês)"]),
-                         hide_index=True, width="stretch")
+            st.dataframe(mostrar.style.format(_n, subset=["Comprar (m²)", "Saída Média (m²/mês)"])
+                         .format(lambda v: _n(v, "#,##0.00") if v else " ", subset=["Espessura"]),
+                         hide_index=True, width="stretch", height=min(560, 38 + 35 * len(mostrar)))
             if bob["skus_sem_medida"].sum():
                 st.caption("SKUs sem medida: sem largura/fibra no cadastro, ficam fora do m² (veja a quantidade no farol).")
             if (bob["bobina_ideal"] == "SEM BOBINA IDEAL").any():
