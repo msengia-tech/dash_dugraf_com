@@ -150,7 +150,7 @@ if mx:
     c[0].metric("SKUs com saída no período", fmt_num(len(farol)))
     c[1].metric("Clientes", fmt_num(saidas.loc[saidas["cod_produto"].isin(farol["cod_produto"]), "cliente"].nunique()))
     c[2].metric("Saída média (m²/mês)", _n((farol["media_periodo"] * farol["m2_un"]).sum()))
-    aba_saidas, aba_sku = st.tabs(["📋 Saídas por cliente", "📈 Detalhe do SKU"])
+    (aba_sku,) = st.tabs(["📈 Detalhe do SKU"])
     aba_farol = aba_bobina = None
 else:
     cont = farol["farol"].value_counts()
@@ -158,8 +158,11 @@ else:
     c[0].metric("SKUs analisados", fmt_num(len(farol)))
     for col, f in zip(c[1:], FAROIS):
         col.metric(f, fmt_num(cont.get(f, 0)))
-    aba_farol, aba_saidas, aba_bobina, aba_sku = st.tabs(
-        ["🚦 Farol de criticidade", "📋 Saídas por cliente", "🧵 Compra por bobina ideal", "📈 Detalhe do SKU"])
+    aba_farol, aba_bobina, aba_sku = st.tabs(
+        ["🚦 Farol de criticidade", "🧵 Compra por bobina ideal", "📈 Detalhe do SKU"])
+# a tabela completa (dados brutos da planilha) fica sempre visível, abaixo das abas,
+# para o gerente conferir o farol a partir das saídas mês a mês
+area_saidas = st.container()
 data_arq = f"{pd.Timestamp.now(tz='America/Sao_Paulo'):%Y-%m-%d}"
 
 
@@ -207,7 +210,9 @@ if aba_farol is not None:
             st.caption("⚪ Sem saída: SKUs parados entram na gestão de slow moving (próxima etapa).")
 
 # ---------------------------------------------------------------- saídas (o print da planilha)
-with aba_saidas:
+with area_saidas:
+    st.divider()
+    st.subheader("📋 Saídas por SKU e cliente (dados brutos)")
     c1, c2, c3 = st.columns([1, 1, 1])
     em_m2 = c1.radio("Mostrar saídas em", ["Quantidade (UM do SKU)", "m²"], horizontal=True) == "m²"
     tabela, rotulos = saidas_por_cliente(saidas[saidas["cod_produto"].isin(skus)], prod, ini, fim, em_m2)
@@ -227,15 +232,20 @@ with aba_saidas:
         cols = {"segmento": "Ramo de Atividade", "familia": "Produto", "modelo": "Modelo", "cod_produto": "Cod Prod",
                 "produto": "Desc Prod", "largura": "Largura", "comprimento": "Fibra", "espessura": "Espessura",
                 "bobina_ideal": "Bobina Ideal", "cliente": "Cliente"}
-        mostrar = tabela[list(cols) + rotulos + ["total", "media"]].rename(
-            columns={**cols, "total": "Total", "media": "Média Mensal"})
+        extra = []
+        if not mx:  # farol do SKU em cada linha, para conferir com as saídas
+            tabela = tabela.merge(farol[["cod_produto", "farol", "disponivel"]], on="cod_produto", how="left")
+            extra = ["farol", "disponivel"]
+        mostrar = tabela[list(cols) + rotulos + ["total", "media"] + extra].rename(
+            columns={**cols, "total": "Total", "media": "Média Mensal", "farol": "Farol do SKU",
+                     "disponivel": "Estoque Disp. do SKU"})
         st.caption(f"{len(mostrar)} linhas (SKU x cliente), {mostrar['Cod Prod'].nunique()} SKUs, "
                    f"{mostrar['Cliente'].nunique()} clientes. Mês em branco = sem saída.")
         # mês sem saída: zero na tabela (ordena certo) e célula em branco na tela, como na planilha
         tela = mostrar.assign(**{r: mostrar[r].fillna(0.0) for r in rotulos})
         st.dataframe(
             tela.style.format(lambda v: _n(v) if v else " ", subset=rotulos)
-            .format(_n, subset=["Total", "Média Mensal"])
+            .format(_n, subset=["Total", "Média Mensal"] + (["Estoque Disp. do SKU"] if extra else []))
             .format(lambda v: _n(v, "#,##0.000"), subset=["Largura", "Fibra"])
             .format(lambda v: _n(v, "#,##0.00"), subset=["Espessura"]),
             hide_index=True, width="stretch", height=560,
