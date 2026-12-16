@@ -156,3 +156,12 @@ código do produto e do cliente em cada item de pedido. Vem junto na carga de ho
 3. Grave de verdade: `rodar_carga.bat`.
 
 Se o estoque falhar, as vendas e os pedidos são gravados normalmente; só a aba Estoque por vendedor fica com a foto anterior.
+
+### Atualização (16/12/2026): clientes que já pediram cada SKU
+
+A aba passou a mostrar, para cada SKU em estoque, todos os clientes que **já pediram** esse SKU (não só os pedidos
+em aberto). Para isso há uma consulta nova, `senior_cliente_produto.sql` (pedidos desde 2020, menos cancelados).
+
+1. Copie para `C:\dugraf_carga`: `carga_senior.py` e `senior_cliente_produto.sql`.
+2. `rodar_carga.bat --teste` cria também `teste_cliente_produto_AAAAMMDD.csv` (cliente x produto x ano).
+3. `rodar_carga.bat` para gravar.

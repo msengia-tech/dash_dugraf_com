@@ -114,6 +114,29 @@ def gerar_estoque_demo(seed: int = 17) -> pd.DataFrame:
     return pd.DataFrame(linhas)
 
 
+def gerar_cliente_produto_demo(seed: int = 19) -> pd.DataFrame:
+    """Histórico FICTÍCIO de pedidos por cliente x produto x ano (colunas de fato_cliente_produto)."""
+    rng = np.random.default_rng(seed)
+    hoje = pd.Timestamp.today().normalize()
+    linhas = {}
+    for _ in range(900):
+        i = int(rng.integers(len(_PRODUTOS)))
+        fam, tipo, un, _m2, _usd = _PRODUTOS[i]
+        n_cli = int(rng.integers(1, 61))
+        ano = int(rng.integers(hoje.year - 4, hoje.year + 1))
+        chave = (n_cli, i, ano)
+        if chave in linhas:
+            continue
+        linhas[chave] = {
+            "cod_cliente": str(1000 + n_cli), "cliente": f"CLIENTE BR {n_cli:03d}",
+            "cod_produto": f"P{i:02d}{un}", "produto": f"{tipo} {un}", "unidade": un, "familia": fam,
+            "representante": f"REPRESENTANTE BR {n_cli % 8 + 1}", "pais_cliente": "BRASIL", "ano": ano,
+            "pedidos": int(rng.integers(1, 6)), "qtde": float(rng.integers(1, 80)),
+            "ultimo_pedido": min(pd.Timestamp(ano, int(rng.integers(1, 13)), 15), hoje),
+        }
+    return pd.DataFrame(list(linhas.values()))
+
+
 _UFS = {
     "SP": ["SÃO PAULO", "CAMPINAS", "GUARULHOS"], "SC": ["JOINVILLE", "BLUMENAU"],
     "MG": ["BELO HORIZONTE", "CONTAGEM"], "RS": ["PORTO ALEGRE", "CAXIAS DO SUL"],

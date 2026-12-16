@@ -7,7 +7,7 @@ Painel comercial único em Streamlit. Uma coluna `origem` separa Brasil e Méxic
 | Pasta / arquivo | Para que serve |
 |---|---|
 | `Home.py` | Ponto de entrada: monta o menu de páginas no topo |
-| `pages/` | As páginas do painel (`0_Visão_Geral.py` é a inicial). Página nova: criar aqui e incluir na lista do `Home.py` |
+| `paginas/` | As páginas do painel (`0_Visão_Geral.py` é a inicial). Página nova: criar aqui e incluir na lista do `Home.py`. A pasta não se chama `pages/` de propósito: com esse nome o Streamlit monta sozinho um menu na barra lateral e o menu do topo some |
 | `components/` | Pedaços de tela reaproveitados (cabeçalho, filtros) |
 | `data/` | Conexão com o banco e carga dos dados |
 | `queries/` | Consultas SQL, separadas do código |
@@ -23,7 +23,7 @@ Painel comercial único em Streamlit. Uma coluna `origem` separa Brasil e Méxic
 
 ## Analítico de Carteira
 
-Página `pages/2_Analítico_de_Carteira.py`: um cliente por linha (cadastro do Senior, tabela `dim_cliente`),
+Página `paginas/2_Analítico_de_Carteira.py`: um cliente por linha (cadastro do Senior, tabela `dim_cliente`),
 sem os clientes do representante 1 ("própria empresa", o `K <> '1'` da planilha), com as vendas do ano
 mês a mês e o total. Filtros por vendedor, região, UF, cidade, segmento, país, cliente e compra no ano.
 Baixa a tabela filtrada em PDF (ou um PDF por vendedor, num .zip), com a data da extração e a da
@@ -31,12 +31,14 @@ Baixa a tabela filtrada em PDF (ou um PDF por vendedor, num .zip), com a data da
 
 ## Estoque por vendedor
 
-Página `pages/3_Estoque_por_Vendedor.py`: o relatório que ficava na planilha (aba Estoque Produzido + `db_pedidos`).
-Para cada item de pedido em aberto, mostra quanto do produto há **disponível para faturar** (estoque - reserva - bloqueio)
-nos depósitos 1-100 e 1-200, origens 001, 011, 021, 050 e 051 (mesma seleção do F211 no Senior). Só aparecem os
-produtos com disponível maior que zero, um por cliente x vendedor x produto, ordenados por vendedor e maior estoque.
-Diferente da planilha (que pegava o primeiro depósito achado), soma os depósitos e mostra cada um em uma coluna.
-Filtros por vendedor, família, depósito, cliente e produto; baixa a tabela em CSV, em PDF ou um PDF por vendedor (.zip).
+Página `paginas/3_Estoque_por_Vendedor.py`: o relatório que ficava na planilha (aba Estoque Produzido + `db_pedidos`),
+para direcionar os assistentes de venda. Mostra tudo o que há **disponível para faturar** (estoque - reserva - bloqueio)
+nos depósitos 1-100 e 1-200, origens 001, 011, 021, 050 e 051 (mesma seleção do F211 no Senior), e, para cada SKU,
+**uma linha para cada cliente que já pediu esse SKU** (histórico de pedidos desde 2020, menos cancelados; tabela
+`fato_cliente_produto`). O vendedor é o do cadastro do cliente. Ordem: vendedor, maior estoque, produto, cliente.
+Soma os depósitos (a planilha pegava o primeiro que o PROCX achava) e mostra cada um numa coluna.
+Filtros: ano a partir do qual o cliente pediu, vendedor, família, depósito, cliente e produto; baixa em CSV, em PDF
+ou um PDF por vendedor (.zip).
 
 ## Modo de teste
 

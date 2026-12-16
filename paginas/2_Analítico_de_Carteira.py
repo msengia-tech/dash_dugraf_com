@@ -1,4 +1,4 @@
-# pages/2_Analítico_de_Carteira.py
+# paginas/2_Analítico_de_Carteira.py
 # "Relatório Analítico de Carteira" da planilha: um cliente por linha (cadastro do Senior,
 # sem os clientes do representante 1 "própria empresa"), com as vendas do ano mês a mês.
 # A tabela filtrada vira PDF para mandar a cada vendedor.
