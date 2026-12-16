@@ -12,13 +12,12 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
-from transforms.estoque_vendedor import COLUNAS
+from transforms.estoque_vendedor import COLUNAS, NUMERICAS
 from utils.pdf_carteira import COR, LISTRA, _esc, _logo, nome_arquivo
 
 # largura relativa de cada coluna de texto
-LARGURAS = {"Cod Cliente": 22, "Cliente": 80, "Vendedor": 52, "Cod Produto": 40, "Produto": 120,
-            "Família": 36, "UM": 14}
-NUMERICAS = ["Qtde em Aberto", "Qtde Estoque Disponível"]
+LARGURAS = {"Cod Cliente": 22, "Cliente": 78, "Vendedor": 48, "Cod Produto": 40, "Produto": 116,
+            "Família": 34, "UM": 14, "Último Pedido": 30}
 
 
 def _num(v: float) -> str:
@@ -27,19 +26,21 @@ def _num(v: float) -> str:
 
 def gerar_pdf(tabela: pd.DataFrame, *, depositos: list[str], extraido_em: pd.Timestamp,
               estoque_em: pd.Timestamp | None, filtros: str = "") -> bytes:
+    tabela = tabela.assign(ultimo_pedido=pd.to_datetime(tabela["ultimo_pedido"]).dt.strftime("%d/%m/%Y").fillna(""))
     pagina = landscape(A4)
     fonte = 6.2
     margem = 8 * mm
     texto = list(LARGURAS)
     nums = NUMERICAS + depositos
-    larguras = [LARGURAS[c] for c in texto] + [30] * len(nums)
+    larguras = [LARGURAS[c] for c in texto] + [28] * len(nums)
     escala = (pagina[0] - 2 * margem) / sum(larguras)
     larguras = [w * escala for w in larguras]
 
     st_txt = ParagraphStyle("t", fontName="Helvetica", fontSize=fonte, leading=fonte + 1.4)
     st_cab = ParagraphStyle("c", parent=st_txt, fontName="Helvetica-Bold", textColor=colors.white)
     st_cab_num = ParagraphStyle("cn", parent=st_cab, alignment=2)
-    titulos = {"Cod Cliente": "Cód.", "Cod Produto": "Cód. Produto", "Qtde Estoque Disponível": "Estoque Disp."}
+    titulos = {"Cod Cliente": "Cód.", "Cod Produto": "Cód. Produto", "Qtde Estoque Disponível": "Estoque Disp.",
+               "Último Pedido": "Últ. Pedido", "Qtde Já Pedida": "Já Pedido"}
     linhas = [[Paragraph(titulos.get(c, c), st_cab) for c in texto]
               + [Paragraph(titulos.get(c, c), st_cab_num) for c in nums]]
     cabe = [w - 4.5 for w in larguras[: len(texto)]]
@@ -57,7 +58,7 @@ def gerar_pdf(tabela: pd.DataFrame, *, depositos: list[str], extraido_em: pd.Tim
         ("BACKGROUND", (0, 0), (-1, 0), COR),
         ("FONTSIZE", (0, 0), (-1, -1), fonte),
         ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
-        ("FONTNAME", (n + 1, 1), (n + 1, -1), "Helvetica-Bold"),
+        ("FONTNAME", (n + 2, 1), (n + 2, -1), "Helvetica-Bold"),
         ("ALIGN", (n, 0), (-1, -1), "RIGHT"),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#C9D3DA")),
@@ -89,7 +90,7 @@ def gerar_pdf(tabela: pd.DataFrame, *, depositos: list[str], extraido_em: pd.Tim
         c.drawCentredString(larg / 2, alt - 11 * mm, "ESTOQUE POR VENDEDOR")
         c.setFont("Helvetica", 8)
         c.drawCentredString(larg / 2, alt - 16 * mm,
-                            "Produtos dos pedidos em aberto que já têm estoque disponível para faturar")
+                            "O que há em estoque disponível e os clientes que já pediram cada produto")
         if filtros:
             c.setFont("Helvetica", 7)
             c.drawCentredString(larg / 2, alt - 20.5 * mm, filtros[:160])

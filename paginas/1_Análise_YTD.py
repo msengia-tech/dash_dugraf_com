@@ -1,4 +1,4 @@
-# pages/1_Análise_YTD.py - telas do painel antigo (kpi-dugraf), agora com m² por família
+# paginas/1_Análise_YTD.py - telas do painel antigo (kpi-dugraf), agora com m² por família
 import plotly.express as px
 from plotly.subplots import make_subplots
 import streamlit as st

@@ -133,6 +133,24 @@ def ler_estoque() -> pd.DataFrame | None:
         return None
 
 
+HISTORICO_PEDIDOS_DESDE = dt.date(2020, 1, 1)
+
+
+def ler_cliente_produto() -> pd.DataFrame | None:
+    """Histórico de pedidos por cliente x produto x ano (aba Estoque por vendedor).
+    Se falhar, a carga de vendas segue normalmente."""
+    try:
+        with _conectar_oracle() as conn:
+            hist = _consultar(conn, "senior_cliente_produto.sql", data_ini=HISTORICO_PEDIDOS_DESDE)
+        log.info("Senior: %s linhas de histórico cliente x produto x ano (pedidos desde %s)",
+                 len(hist), HISTORICO_PEDIDOS_DESDE)
+        return hist
+    except Exception:
+        log.exception("Não consegui ler o histórico de pedidos por cliente x produto; "
+                      "a aba Estoque por vendedor fica com a foto anterior")
+        return None
+
+
 def ler_senior(data_ini: dt.date) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Vendas desde data_ini + TODAS as devoluções/estornos (são poucas e podem
     chegar meses depois da venda, por isso relemos todas a cada carga)."""
@@ -346,6 +364,32 @@ COLUNAS_ESTOQUE = [
 ]
 
 
+COLUNAS_CLIENTE_PRODUTO = [
+    "cod_cliente", "cliente", "cod_produto", "produto", "unidade", "familia", "representante",
+    "pais_cliente", "ano", "pedidos", "qtde", "ultimo_pedido",
+]
+
+
+def transformar_cliente_produto(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame(columns=COLUNAS_CLIENTE_PRODUTO)
+    df = df.copy()
+    df["cod_cliente"] = _codigo(df["cod_cliente"])
+    df = df[df["cod_cliente"].notna()]
+    df["cod_produto"] = df["cod_produto"].astype(str).str.strip()
+    df["familia"] = df["origem_produto"].fillna("NÃO INFORMADO").astype(str).str.strip().str.split().str[0]
+    externo = df["tipo_mercado"].fillna("").str.upper().eq("E") | df["uf"].fillna("").str.upper().eq("EX")
+    df["pais_cliente"] = "BRASIL"
+    df.loc[externo, "pais_cliente"] = "EXTERIOR"
+    for c in ("cliente", "produto", "unidade", "familia", "representante"):
+        df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    df["ano"] = pd.to_numeric(df["ano"], errors="coerce").astype("Int64")
+    df["pedidos"] = pd.to_numeric(df["pedidos"], errors="coerce").fillna(0).astype(int)
+    df["qtde"] = pd.to_numeric(df["qtde"], errors="coerce").fillna(0.0)
+    df["ultimo_pedido"] = pd.to_datetime(df["ultimo_pedido"], errors="coerce").dt.date
+    return df[COLUNAS_CLIENTE_PRODUTO]
+
+
 def transformar_estoque(df: pd.DataFrame) -> pd.DataFrame:
     """Uma linha por produto e depósito. Disponível para faturar = estoque - reserva - bloqueio
     (critério do F211; a reserva é a dos pedidos já separados). Derivações do produto são somadas."""
@@ -423,16 +467,21 @@ CREATE TABLE IF NOT EXISTS fato_estoque (
     qtde_bloqueada numeric, disponivel numeric, carregado_em timestamptz DEFAULT now(),
     PRIMARY KEY (cod_produto, deposito)
 );
+CREATE TABLE IF NOT EXISTS fato_cliente_produto (
+    cod_cliente text, cliente text, cod_produto text, produto text, unidade text, familia text,
+    representante text, pais_cliente text, ano integer, pedidos integer, qtde numeric,
+    ultimo_pedido date, carregado_em timestamptz DEFAULT now()
+);
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
-    GRANT SELECT ON fato_estoque TO painel_leitura;
+    GRANT SELECT ON fato_estoque, fato_cliente_produto TO painel_leitura;
   END IF;
 END $$;
 """
 
 def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax: pd.DataFrame,
            data_ini: dt.date, inicio: dt.datetime, clientes: pd.DataFrame | None = None,
-           estoque: pd.DataFrame | None = None) -> None:
+           estoque: pd.DataFrame | None = None, cliente_produto: pd.DataFrame | None = None) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -467,6 +516,11 @@ def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax:
             conn.execute(text(CRIAR_FATO_ESTOQUE))
             conn.execute(text("DELETE FROM fato_estoque"))
             estoque.to_sql("fato_estoque", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+        if cliente_produto is not None and len(cliente_produto):
+            conn.execute(text(CRIAR_FATO_ESTOQUE))
+            conn.execute(text("DELETE FROM fato_cliente_produto"))
+            cliente_produto.to_sql("fato_cliente_produto", conn, if_exists="append", index=False,
+                                   method="multi", chunksize=2000)
 
         conn.execute(text("DELETE FROM taxa_cambio WHERE data >= :d"), {"d": ptax["data"].min().date()})
         ptax.assign(data=ptax["data"].dt.date).to_sql("taxa_cambio", conn, if_exists="append", index=False)
@@ -530,7 +584,13 @@ def main() -> int:
         clientes = transformar_clientes(cli_bruto) if cli_bruto is not None else None
         est_bruto = ler_estoque()
         estoque = transformar_estoque(est_bruto) if est_bruto is not None else None
+        cp_bruto = ler_cliente_produto()
+        cliente_produto = transformar_cliente_produto(cp_bruto) if cp_bruto is not None else None
         if a.teste:
+            if cliente_produto is not None:
+                saida_cp = PASTA / f"teste_cliente_produto_{hoje:%Y%m%d}.csv"
+                cliente_produto.to_csv(saida_cp, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+                log.info("TESTE: %s linhas cliente x produto x ano salvas em %s", len(cliente_produto), saida_cp)
             if estoque is not None:
                 saida_e = PASTA / f"teste_estoque_{hoje:%Y%m%d}.csv"
                 estoque.to_csv(saida_e, index=False, sep=";", decimal=",", encoding="utf-8-sig")
@@ -549,7 +609,7 @@ def main() -> int:
                 clientes.to_csv(saida_c, index=False, sep=";", encoding="utf-8-sig")
                 log.info("TESTE: %s clientes salvos em %s", len(clientes), saida_c)
         else:
-            gravar(fato, devol, pedidos, ptax, data_ini, inicio, clientes, estoque)
+            gravar(fato, devol, pedidos, ptax, data_ini, inicio, clientes, estoque, cliente_produto)
         return 0
     except Exception:
         log.exception("A carga falhou")

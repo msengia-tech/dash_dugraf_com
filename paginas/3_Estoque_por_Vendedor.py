@@ -1,14 +1,15 @@
-# pages/3_Estoque_por_Vendedor.py
-# "Estoque por vendedor" (antes no Excel/planilha): para cada vendedor, os produtos dos
-# pedidos em aberto dos seus clientes que já têm estoque disponível para faturar.
+# paginas/3_Estoque_por_Vendedor.py
+# "Estoque por vendedor" (antes no Excel/planilha): tudo o que há em estoque disponível e,
+# para cada vendedor, os clientes que já pediram cada SKU (potenciais compradores).
 # A tabela filtrada vira CSV ou PDF (um PDF por vendedor, num .zip).
 import pandas as pd
 import streamlit as st
 
 from auth.acesso import origens_permitidas
 from components.header import show_header
-from data.loaders import carregar_estoque, carregar_pedidos_estoque, usando_demo
-from transforms.estoque_vendedor import COLUNAS, estoque_por_produto, montar_estoque_vendedor
+from data.loaders import (carregar_cliente_produto, carregar_clientes, carregar_estoque,
+                          carregar_pedidos_estoque, usando_demo)
+from transforms.estoque_vendedor import COLUNAS, NUMERICAS, estoque_por_produto, montar_estoque_vendedor
 from utils.formats import fmt_num
 from utils.pdf_carteira import nome_arquivo
 from utils.pdf_estoque import gerar_pdf, gerar_zip_por_vendedor
@@ -21,28 +22,28 @@ if usando_demo():
     st.warning("Modo de teste: clientes, produtos e quantidades abaixo são FICTÍCIOS.", icon="🧪")
 
 estoque, erro_est = carregar_estoque()
-pedidos, erro_ped = carregar_pedidos_estoque()
-if estoque is None or pedidos is None:
+historico, erro_hist = carregar_cliente_produto()
+if estoque is None or historico is None:
     st.error(
-        "Ainda não há estoque (ou código do produto nos pedidos) no banco do painel. Copie para o PC "
+        "Ainda não há estoque (ou histórico de pedidos por cliente) no banco do painel. Copie para o PC "
         "da carga os arquivos novos da pasta `carga` (`carga_senior.py`, `senior_estoque.sql` e "
-        "`senior_pedidos.sql`), rode a carga uma vez e abra esta página de novo.\n\n"
-        f"Detalhe técnico: `{erro_est or erro_ped}`"
+        "`senior_cliente_produto.sql`), rode a carga uma vez e abra esta página de novo.\n\n"
+        f"Detalhe técnico: `{erro_est or erro_hist}`"
     )
     st.stop()
-if pedidos["cod_produto"].isna().all():
-    st.error("Os pedidos no banco ainda não têm o código do produto. Rode a carga do Senior com os "
-             "arquivos novos (`senior_pedidos.sql` e `carga_senior.py`) e abra esta página de novo.")
-    st.stop()
+clientes, _ = carregar_clientes()
+abertos, _ = carregar_pedidos_estoque()
 
-pedidos = pedidos[pedidos["visao"].isin(origens)]
-tabela, depositos = montar_estoque_vendedor(pedidos, estoque)
+anos = sorted(int(a) for a in historico["ano"].dropna().unique())
+st.sidebar.header("Filtros")
+desde = st.sidebar.selectbox("Clientes que pediram desde", anos, index=0) if anos else None
+tabela, depositos = montar_estoque_vendedor(historico, estoque, clientes, abertos, desde)
+tabela = tabela[tabela["visao"].isin(origens)]
 estoque_em = pd.to_datetime(estoque["carregado_em"]).max() if len(estoque) else None
 if estoque_em is not None and pd.notna(estoque_em) and estoque_em.tzinfo is not None:
     estoque_em = estoque_em.tz_convert("America/Sao_Paulo")
 
 # ---------------------------------------------------------------- filtros
-st.sidebar.header("Filtros")
 escolhas: dict[str, list[str]] = {}
 for coluna, rotulo in (("vendedor", "Vendedor"), ("familia", "Família")):
     escolha = st.sidebar.multiselect(rotulo, sorted(tabela[coluna].dropna().unique()), placeholder="Todos")
@@ -74,25 +75,28 @@ tabela = tabela.reset_index(drop=True)
 # ---------------------------------------------------------------- resumo
 extraido_em = pd.Timestamp.now(tz="America/Sao_Paulo").floor("min")
 txt_estoque = f"{estoque_em:%d/%m/%Y %H:%M}" if estoque_em is not None and pd.notna(estoque_em) else "não informada"
-st.caption(f"Data do estoque: {txt_estoque}. Pedidos em aberto x estoque disponível para faturar "
-           f"(estoque - reserva - bloqueio) nos depósitos {', '.join(d.replace('Disp. ', '') for d in depositos)}.")
+st.caption(f"Data do estoque: {txt_estoque}. Estoque disponível para faturar (estoque - reserva - bloqueio) "
+           f"nos depósitos {', '.join(d.replace('Disp. ', '') for d in depositos)}, com uma linha para cada "
+           f"cliente que já pediu o produto desde {desde}. Vendedor = o do cadastro do cliente.")
 
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Vendedores", fmt_num(tabela["vendedor"].nunique()))
 c2.metric("Clientes", fmt_num(tabela["cod_cliente"].nunique()))
-c3.metric("Produtos com estoque", fmt_num(tabela["cod_produto"].nunique()))
+c3.metric("Produtos em estoque com cliente", fmt_num(tabela["cod_produto"].nunique()))
 c4.metric("Linhas (cliente x produto)", fmt_num(len(tabela)))
 
 st.subheader("Produtos em estoque por vendedor")
 mostrar_cols = list(COLUNAS) + depositos
 mostrar = tabela[[COLUNAS.get(c, c) for c in mostrar_cols]].set_axis(mostrar_cols, axis=1)
-numericas = ["Qtde em Aberto", "Qtde Estoque Disponível"] + depositos
+numericas = NUMERICAS + depositos
 st.dataframe(
-    mostrar.style.format(lambda v: fmt_num(v, fmt="#,##0.##"), subset=numericas),
+    mostrar.style.format(lambda v: fmt_num(v, fmt="#,##0.##"), subset=numericas)
+    .format(lambda d: f"{d:%d/%m/%Y}" if pd.notna(d) else "", subset=["Último Pedido"]),
     hide_index=True, width="stretch", height=560,
 )
 
 # ---------------------------------------------------------------- downloads
+escolhas = {"Pediram desde": [str(desde)], **escolhas}
 filtros_txt = "  |  ".join(f"{k}: {', '.join(v)}" for k, v in escolhas.items())
 filtros_sem_vendedor = "  |  ".join(f"{k}: {', '.join(v)}" for k, v in escolhas.items() if k != "Vendedor")
 data = f"{extraido_em:%Y-%m-%d}"
@@ -115,7 +119,7 @@ if tabela.empty:
     st.info("Nenhum produto em estoque com esses filtros.")
 else:
     kwargs = dict(depositos=depositos, extraido_em=extraido_em, estoque_em=estoque_em)
-    csv = mostrar.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig")
+    csv = mostrar.assign(**{"Último Pedido": pd.to_datetime(mostrar["Último Pedido"]).dt.strftime("%d/%m/%Y")}).to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig")
     b1, b2, b3 = st.columns(3)
     b1.download_button(f"📑 CSV da tabela filtrada ({len(tabela)} linhas)", data=csv,
                        file_name=nome_arquivo("Estoque_por_vendedor", titulo, data).replace(".pdf", ".csv"),
@@ -134,7 +138,7 @@ else:
                                width="stretch")
 
 # ---------------------------------------------------------------- estoque completo
-with st.expander("Estoque disponível completo (todos os produtos, com ou sem pedido)"):
+with st.expander("Estoque disponível completo (todos os produtos, com ou sem cliente que já pediu)"):
     prod, _ = estoque_por_produto(estoque)
     prod = prod[prod["disponivel"].round(4) > 0].sort_values("disponivel", ascending=False)
     cols = {"cod_produto": "Cod Produto", "produto_estoque": "Produto", "familia_estoque": "Família",

@@ -1,4 +1,4 @@
-# pages/0_Visão_Geral.py - Visão geral: Brasil x México lado a lado
+# paginas/0_Visão_Geral.py - Visão geral: Brasil x México lado a lado
 import pandas as pd
 import plotly.express as px
 import streamlit as st

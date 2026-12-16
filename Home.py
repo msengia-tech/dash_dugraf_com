@@ -6,10 +6,10 @@ import streamlit as st
 st.set_page_config(page_title="Dashboard Dugraf", layout="wide")
 
 paginas = [
-    st.Page("pages/0_Visão_Geral.py", title="Visão geral", default=True),
-    st.Page("pages/1_Análise_YTD.py", title="Análise YTD"),
-    st.Page("pages/2_Analítico_de_Carteira.py", title="Analítico de carteira"),
-    st.Page("pages/3_Estoque_por_Vendedor.py", title="Estoque por vendedor"),
+    st.Page("paginas/0_Visão_Geral.py", title="Visão geral", default=True),
+    st.Page("paginas/1_Análise_YTD.py", title="Análise YTD"),
+    st.Page("paginas/2_Analítico_de_Carteira.py", title="Analítico de carteira"),
+    st.Page("paginas/3_Estoque_por_Vendedor.py", title="Estoque por vendedor"),
 ]
 
 st.navigation(paginas, position="top").run()
