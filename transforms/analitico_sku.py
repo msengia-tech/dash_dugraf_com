@@ -41,9 +41,12 @@ def meses_disponiveis(saidas: pd.DataFrame) -> list[pd.Period]:
 
 
 def _m2_por_unidade(prod: pd.DataFrame) -> pd.Series:
-    """m² de 1 unidade do SKU: largura x fibra (em metros); se a unidade já for M2, 1."""
+    """m² de 1 unidade do SKU: largura x fibra (em metros); se a unidade já for M2, 1.
+    Sem as duas medidas, usa o m2_un gravado pela carga (México: m² médio das vendas do SKU)."""
     un = prod["unidade"].fillna("").astype(str).str.upper().str.replace("²", "2").str.strip()
     area = prod["largura"] * prod["comprimento"]
+    if "m2_un" in prod:
+        area = area.fillna(pd.to_numeric(prod["m2_un"], errors="coerce"))
     return area.where(un != "M2", 1.0).where(lambda a: a > 0)
 
 

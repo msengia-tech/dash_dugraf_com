@@ -182,3 +182,16 @@ Bobina Ideal, que fica no campo `CodRef` do cadastro de produtos) e as **saídas
 3. Rode a carga normal (`rodar_carga.bat`). As tabelas novas são criadas sozinhas.
 
 Se essa leitura falhar, as vendas são gravadas normalmente; só a aba Analítico de SKU fica com a foto anterior.
+
+### Analítico de SKU do México
+
+A `carga_mexico.py` também grava as saídas do México por SKU x cliente x mês (histórico do MxApp, ligado
+ao código do JetAccess pelo de-para, + todos os relatórios do JetAccess já gravados) e o cadastro dos SKUs
+(medidas e espessura tiradas da descrição do catálogo). Na aba, escolha **País: México**.
+
+1. Copie de novo para `C:\dugraf_carga` só o `carga_mexico.py`.
+2. Exporte uma vez o **Facturación por Producto** desde o 1º dia de uso do JetAccess até hoje (as faturas
+   gravadas antes desta versão não têm o código do produto) e rode `rodar_carga.bat`.
+
+Sem estoque do México no banco, a aba mostra só as saídas (sem farol e sem compra por bobina).
+Modelo e Bobina Ideal ficam em branco: não existem no JetAccess.

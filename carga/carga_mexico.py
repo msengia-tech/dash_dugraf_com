@@ -37,6 +37,8 @@ warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 
 RE_LXC = re.compile(r"(\d+(?:\.\d+)?)\s*[xX]\s*(\d+(?:\.\d+)?)")
 RE_MM = re.compile(r"(?:^|.*\D)(\d+(?:\.\d+)?)\s*[mM]{2}")
+# espessura na descrição: "1.95MM", "1,96 mm" (até 5 mm; acima disso é largura de rolo)
+RE_ESP = re.compile(r"(?<![\d.,])(\d[.,]\d{1,3})\s*[mM]{2}")
 FAMILIA_MX = {"MANTILLA": "BLANQUETA", "PLACA": "CHAPA"}
 # O "Importe" do JetAccess vem SEM IVA (confirmado com o provedor em 14/12/2026).
 # Financeiro e comercial veem o faturado COM IVA (como o Brasil, que soma com IPI).
@@ -176,10 +178,11 @@ def transformar(df: pd.DataFrame, catalogo: pd.DataFrame, ptax: pd.DataFrame, us
     df["produto"] = df["desc_catalogo"].fillna(df["Descripción"])
     df["qtde"] = df["Cantidad"]
     df["unidade"] = df["unidad"]
+    df["cod_produto"] = df["Producto"]
     df["emissao"] = df["emissao"].dt.date
     for c in ("cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade"):
         df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
-    return df[COLUNAS_FATO]
+    return df[COLUNAS_FATO + ["cod_produto"]]
 
 
 def _num(serie: pd.Series) -> pd.Series:
@@ -216,12 +219,14 @@ def transformar_mxapp(h: pd.DataFrame, catalogo: pd.DataFrame, depara: pd.DataFr
     # tipo com o mesmo nome do JetAccess, pelo de-para MxApp -> JetAccess -> catálogo
     h["codpro"] = h["codpro"].astype(str).str.strip()
     h["sublinea"] = None
+    h["cod_produto"] = "MXAPP-" + h["codpro"]  # sem de-para: fica o código antigo, marcado
     if depara is not None:
         dp = depara.rename(columns={depara.columns[0]: "codpro", depara.columns[1]: "Producto"})
         dp = dp.assign(codpro=dp["codpro"].astype(str).str.strip(), Producto=dp["Producto"].astype(str).str.strip())
         cat = catalogo.assign(Producto=catalogo["Producto"].astype(str).str.strip()).drop_duplicates("Producto")
         mapa = dp.drop_duplicates("codpro").merge(cat[["Producto", "sublinea"]], on="Producto", how="left")
-        h = h.drop(columns=["sublinea"]).merge(mapa[["codpro", "sublinea"]], on="codpro", how="left")
+        h = h.drop(columns=["sublinea"]).merge(mapa[["codpro", "Producto", "sublinea"]], on="codpro", how="left")
+        h["cod_produto"] = h["Producto"].fillna(h["cod_produto"])  # mesmo SKU do JetAccess
     h["tipo"] = h["sublinea"].fillna(h["tipo"])
     h = h.sort_values("emissao")
     h = pd.merge_asof(h, ptax.sort_values("data"), left_on="emissao", right_on="data", direction="backward")
@@ -242,7 +247,7 @@ def transformar_mxapp(h: pd.DataFrame, catalogo: pd.DataFrame, depara: pd.DataFr
     h["emissao"] = h["emissao"].dt.date
     for c in ("cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade"):
         h[c] = h[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
-    return h[COLUNAS_FATO]
+    return h[COLUNAS_FATO + ["cod_produto"]]
 
 
 def segmento_por_cliente(jet: pd.DataFrame, hist: pd.DataFrame | None) -> pd.DataFrame:
@@ -257,6 +262,81 @@ def segmento_por_cliente(jet: pd.DataFrame, hist: pd.DataFrame | None) -> pd.Dat
     return jet
 
 
+def espessura(desc) -> float | None:
+    if pd.isna(desc):
+        return None
+    for m in RE_ESP.finditer(str(desc)):
+        v = float(m.group(1).replace(",", "."))
+        if 0.1 <= v <= 5:
+            return v
+    return None
+
+
+def cadastro_produtos_mx(catalogo: pd.DataFrame, vendas: pd.DataFrame) -> pd.DataFrame:
+    """Cadastro dos SKUs do México para o Analítico de SKU (dim_produto_mx).
+    Medidas e espessura saem da descrição do catálogo (o JetAccess não tem campo próprio).
+    Modelo e Bobina Ideal ficam em branco: não existem no JetAccess.
+    m2_un = m² de 1 unidade; quando não há medida, usa o m² médio das vendas do próprio SKU."""
+    cat = catalogo.assign(Producto=catalogo["Producto"].astype(str).str.strip()).drop_duplicates("Producto")
+    v = vendas.sort_values("emissao")
+    ult = v.groupby("cod_produto").agg(produto=("produto", "last"), unidade=("unidade", "last"),
+                                       familia=("familia", "last"), tipo=("tipo", "last"),
+                                       m2=("m2", "sum"), qtde=("qtde", "sum"))
+    p = pd.DataFrame({"cod_produto": sorted(set(cat["Producto"]) | set(ult.index))})
+    p = p.merge(cat.rename(columns={"Producto": "cod_produto"}), on="cod_produto", how="left")
+    p = p.merge(ult, left_on="cod_produto", right_index=True, how="left")
+    p["produto"] = p["desc_catalogo"].fillna(p["produto"]).astype(str).str.strip().str.upper()
+    p["unidade"] = p["unidad"].fillna(p["unidade"]).astype(str).str.strip().str.upper()
+    p["tipo"] = p["sublinea"].fillna(p["tipo"]).fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    p["familia"] = p["familia"].fillna("NÃO INFORMADO")
+    med = [medidas(d, c) for d, c in zip(p["produto"], p["cod_produto"])]
+    p["largura"] = [m[0] for m in med]
+    p["comprimento"] = [m[1] for m in med]
+    p["espessura"] = p["produto"].map(espessura)
+    p["m2_un"] = (p["m2"] / p["qtde"]).where((p["qtde"] > 0) & (p["m2"] > 0))
+    p["cod_origem"] = None
+    p["modelo"] = ""
+    p["bobina_ideal"] = ""
+    p["desc_bobina_ideal"] = ""
+    return p[["cod_produto", "produto", "unidade", "cod_origem", "familia", "tipo", "modelo", "largura",
+              "comprimento", "espessura", "bobina_ideal", "desc_bobina_ideal", "m2_un"]]
+
+
+# Analítico de SKU do México: tabelas próprias (a carga do Senior apaga e regrava as do Brasil).
+# As saídas são montadas a partir de fato_vendas, assim entram todos os meses já gravados
+# (histórico do MxApp + todos os relatórios do JetAccess), não só o relatório desta carga.
+CRIAR_SKU_MX = """
+ALTER TABLE fato_vendas ADD COLUMN IF NOT EXISTS cod_produto text;
+CREATE TABLE IF NOT EXISTS dim_produto_mx (
+    cod_produto text PRIMARY KEY, produto text, unidade text, cod_origem text, familia text, tipo text,
+    modelo text, largura numeric, comprimento numeric, espessura numeric, bobina_ideal text,
+    desc_bobina_ideal text, m2_un numeric, carregado_em timestamptz DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS fato_saida_sku_mx (
+    cod_produto text, cod_cliente text, cliente text, segmento text, ano integer, mes integer,
+    qtde numeric, nfs integer, ultima_saida date, carregado_em timestamptz DEFAULT now()
+);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    GRANT SELECT ON dim_produto_mx, fato_saida_sku_mx TO painel_leitura;
+  END IF;
+END $$;
+"""
+
+# saída = venda faturada, sem descontar devolução (mesma regra do Brasil); o México não tem
+# código de cliente no relatório, então o cliente é identificado pelo nome
+MONTAR_SAIDAS_MX = """
+DELETE FROM fato_saida_sku_mx;
+INSERT INTO fato_saida_sku_mx (cod_produto, cod_cliente, cliente, segmento, ano, mes, qtde, nfs, ultima_saida)
+SELECT cod_produto, cliente, cliente, MAX(segmento),
+       EXTRACT(YEAR FROM emissao)::int, EXTRACT(MONTH FROM emissao)::int,
+       SUM(qtde), COUNT(DISTINCT nota_fiscal), MAX(emissao)
+FROM fato_vendas
+WHERE origem = 'MEXICO' AND cod_produto IS NOT NULL AND qtde > 0
+GROUP BY cod_produto, cliente, EXTRACT(YEAR FROM emissao), EXTRACT(MONTH FROM emissao);
+"""
+
+
 CRIAR_TAXA_MXN = """
 CREATE TABLE IF NOT EXISTS taxa_cambio_mxn (data date PRIMARY KEY, usd_mxn numeric NOT NULL);
 DO $$ BEGIN
@@ -268,7 +348,7 @@ END $$;
 
 
 def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, peso: pd.DataFrame, desde: dt.date, hasta: dt.date,
-           inicio: dt.datetime) -> None:
+           inicio: dt.datetime, produtos: pd.DataFrame | None = None) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -277,6 +357,7 @@ def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, peso: pd.DataFrame, de
             url = "postgresql+psycopg2://" + url[len(prefixo):]
     engine = create_engine(url, pool_pre_ping=True)
     with engine.begin() as conn:
+        conn.execute(text(CRIAR_SKU_MX))  # coluna cod_produto em fato_vendas + tabelas do Analítico de SKU
         # troca só o período que o relatório cobre (Desde/Hasta); o que é mais antigo fica
         conn.execute(text("DELETE FROM fato_vendas WHERE sistema_fonte = 'JETACCESS' AND emissao BETWEEN :a AND :b"),
                      {"a": desde, "b": hasta})
@@ -289,6 +370,10 @@ def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, peso: pd.DataFrame, de
         if hist is not None:  # histórico do MxApp: estático, troca inteiro
             conn.execute(text("DELETE FROM fato_vendas WHERE sistema_fonte = 'MXAPP'"))
             hist.to_sql("fato_vendas", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+        if produtos is not None and len(produtos):
+            conn.execute(text("DELETE FROM dim_produto_mx"))
+            produtos.to_sql("dim_produto_mx", conn, if_exists="append", index=False, method="multi", chunksize=2000)
+        conn.execute(text(MONTAR_SAIDAS_MX))
         conn.execute(
             text("INSERT INTO log_carga (fonte, data_ini, linhas, inicio) VALUES ('JETACCESS', :d, :n, :i)"),
             {"d": desde, "n": len(fato), "i": inicio},
@@ -327,12 +412,15 @@ def main() -> int:
         resumo = tudo.assign(mes=pd.to_datetime(tudo["emissao"]).dt.strftime("%Y-%m")).groupby("mes").agg(
             itens=("valor_usd", "size"), dolares=("valor_usd", "sum"), reais=("valor_brl", "sum"), m2=("m2", "sum"))
         log.info("México (MxApp + JetAccess), por mês:\n%s", resumo.round(2).to_string())
+        produtos = cadastro_produtos_mx(catalogo, tudo)
+        com_m2 = (produtos["largura"].notna() & produtos["comprimento"].notna()) | produtos["m2_un"].notna()
+        log.info("México: %s SKUs no cadastro do Analítico de SKU (%s com m²)", len(produtos), int(com_m2.sum()))
         if a.teste:
             saida = PASTA / "teste_mexico.csv"
             tudo.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
             log.info("TESTE: %s itens salvos em %s (nada foi gravado no banco)", len(tudo), saida)
         else:
-            gravar(fato, hist, peso, desde, hasta, inicio)
+            gravar(fato, hist, peso, desde, hasta, inicio, produtos)
         return 0
     except SystemExit as e:
         log.error(str(e))

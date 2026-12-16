@@ -21,6 +21,9 @@ QUERY_PEDIDOS_ESTOQUE = QUERIES / "pedidos_estoque.sql"
 QUERY_CLIENTE_PRODUTO = QUERIES / "cliente_produto.sql"
 QUERY_PRODUTOS = QUERIES / "produtos.sql"
 QUERY_SAIDAS_SKU = QUERIES / "saidas_sku.sql"
+# Analítico de SKU: tabelas de cada país (o México tem as suas, gravadas pela carga_mexico.py)
+QUERIES_SKU = {"BRASIL": (QUERY_PRODUTOS, QUERY_SAIDAS_SKU),
+               "MEXICO": (QUERIES / "produtos_mx.sql", QUERIES / "saidas_sku_mx.sql")}
 
 
 def usando_demo() -> bool:
@@ -305,35 +308,36 @@ def carregar_cliente_produto() -> tuple[pd.DataFrame | None, str | None]:
 
 # ---------------------------------------------------------------- Analítico de SKU
 @st.cache_data(ttl=6 * 3600, max_entries=3)
-def _ler_produtos(modo: str) -> pd.DataFrame:
+def _ler_produtos(modo: str, pais: str = "BRASIL") -> pd.DataFrame:
     if modo == "demo":
         df = gerar_produtos_demo()
     else:
         with get_engine().connect() as conn:
-            df = pd.read_sql_query(text(QUERY_PRODUTOS.read_text(encoding="utf-8")), conn)
-    for c in ("largura", "comprimento", "espessura"):
-        df[c] = pd.to_numeric(df[c], errors="coerce")
+            df = pd.read_sql_query(text(QUERIES_SKU[pais][0].read_text(encoding="utf-8")), conn)
+    for c in ("largura", "comprimento", "espessura", "m2_un"):
+        if c in df:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
     df["cod_produto"] = df["cod_produto"].astype(str).str.strip()
     for c in ("bobina_ideal", "desc_bobina_ideal", "modelo"):
         df[c] = df[c].fillna("").astype(str).str.strip()
     return df
 
 
-def carregar_produtos() -> tuple[pd.DataFrame | None, str | None]:
+def carregar_produtos(pais: str = "BRASIL") -> tuple[pd.DataFrame | None, str | None]:
     """Cadastro dos produtos acabados (medidas e Bobina Ideal). Se não der para ler, (None, motivo)."""
     try:
-        return _ler_produtos(_modo()), None
+        return _ler_produtos(_modo(), pais), None
     except Exception as e:
         return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
 
 
 @st.cache_data(ttl=6 * 3600, max_entries=3)
-def _ler_saidas_sku(modo: str) -> pd.DataFrame:
+def _ler_saidas_sku(modo: str, pais: str = "BRASIL") -> pd.DataFrame:
     if modo == "demo":
         df = gerar_saidas_sku_demo()
     else:
         with get_engine().connect() as conn:
-            df = pd.read_sql_query(text(QUERY_SAIDAS_SKU.read_text(encoding="utf-8")), conn)
+            df = pd.read_sql_query(text(QUERIES_SKU[pais][1].read_text(encoding="utf-8")), conn)
     df["cod_produto"] = df["cod_produto"].astype(str).str.strip()
     for c in ("ano", "mes"):
         df[c] = pd.to_numeric(df[c], errors="coerce").astype("Int64")
@@ -343,9 +347,9 @@ def _ler_saidas_sku(modo: str) -> pd.DataFrame:
     return df
 
 
-def carregar_saidas_sku() -> tuple[pd.DataFrame | None, str | None]:
+def carregar_saidas_sku(pais: str = "BRASIL") -> tuple[pd.DataFrame | None, str | None]:
     """Saídas por produto x cliente x mês. Se não der para ler, (None, motivo)."""
     try:
-        return _ler_saidas_sku(_modo()), None
+        return _ler_saidas_sku(_modo(), pais), None
     except Exception as e:
         return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
