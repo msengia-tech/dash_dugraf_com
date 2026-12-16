@@ -1,8 +1,7 @@
 /* Cadastro dos produtos acabados (aba Analítico de SKU): medidas e a Bobina Ideal.
    Mesmas origens do estoque (001, 011, 021, 050 e 051).
    pro.* traz todas as colunas do E075PRO: a carga pega largura (LarPro), fibra/comprimento
-   (ComPro) e a Bobina Ideal (CodRef, campo que não era usado). A espessura sai da descrição
-   (ex.: "1.96MM"). Se a Bobina Ideal for um código de produto, a descrição dela vem junto. */
+   (ComPro), espessura (AltPro) e a Bobina Ideal (CodRef, campo que não era usado). Se a Bobina Ideal for um código de produto, a descrição dela vem junto. */
 SELECT
     pro.*,
     ori.DesOri                                   AS origem_produto,

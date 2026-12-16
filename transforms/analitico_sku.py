@@ -9,6 +9,8 @@
 #   🔵 Excesso      cobertura acima do limite de excesso
 #   ⚪ Sem saída    tem estoque e não saiu nada no período (vai para a gestão de slow moving)
 # Sugestão de compra = (prazo + segurança + meses por compra) x média - estoque, só para 🔴 e 🟡.
+# Saídas = vendas faturadas, SEM descontar devoluções (decisão do Martinho, 16/12/2026: devolução tem
+# vários motivos que não são queda de demanda e poluiria a visão de compras).
 from dataclasses import dataclass
 
 import numpy as np

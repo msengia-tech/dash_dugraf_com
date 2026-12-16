@@ -444,9 +444,14 @@ def transformar_produtos(df: pd.DataFrame) -> pd.DataFrame:
     df["modelo"] = _modelo(df["cod_produto"].str.upper(), df["tipo"])
     df["largura"] = pd.to_numeric(_col("larpro"), errors="coerce")
     df["comprimento"] = pd.to_numeric(_col("compro"), errors="coerce")
-    # espessura: "1.96MM" / "1,96 MM" na descrição
-    df["espessura"] = pd.to_numeric(
+    # espessura em mm: campo AltPro do cadastro (se vier em metros, 0,00196, vira 1,96);
+    # sem AltPro, usa a da descrição ("1.96MM")
+    alt = pd.to_numeric(_col("altpro"), errors="coerce")
+    alt = alt.where(alt > 0)
+    alt = alt.where(alt >= 0.05, alt * 1000)
+    da_descricao = pd.to_numeric(
         df["produto"].str.extract(r"(\d+[.,]\d+)\s*MM", expand=False).str.replace(",", "."), errors="coerce")
+    df["espessura"] = alt.fillna(da_descricao)
     df["bobina_ideal"] = _col("codref").fillna("").astype(str).str.strip().str.upper()
     df["desc_bobina_ideal"] = _col("desc_bobina_ideal").fillna("").astype(str).str.strip().str.upper()
     return df.drop_duplicates("cod_produto")[COLUNAS_PRODUTOS]

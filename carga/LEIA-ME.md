@@ -176,7 +176,7 @@ Bobina Ideal, que fica no campo `CodRef` do cadastro de produtos) e as **saídas
 
 1. Copie de novo para `C:\dugraf_carga`: `carga_senior.py`, `senior_produtos.sql` e `senior_saidas_sku.sql`.
 2. Confira sem gravar: `rodar_carga.bat --teste`. Ele cria também `teste_produtos_AAAAMMDD.csv`
-   (confira as colunas largura, comprimento = fibra, espessura e bobina_ideal) e `teste_saidas_sku_AAAAMMDD.csv`.
+   (confira as colunas largura, comprimento = fibra, espessura = AltPro e bobina_ideal) e `teste_saidas_sku_AAAAMMDD.csv`.
    Se o `carga.log` disser que não conseguiu ler, rode `venv\Scripts\python carga_senior.py --colunas E075PRO`
    e mande o resultado.
 3. Rode a carga normal (`rodar_carga.bat`). As tabelas novas são criadas sozinhas.
