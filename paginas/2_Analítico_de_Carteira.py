@@ -15,6 +15,7 @@ from data.loaders import (
     ultima_atualizacao_vendas,
     usando_demo,
 )
+from components.curva_abc import mostrar_curva_abc
 from components.gestao_carteira import mostrar_gestao
 from transforms.carteira import COLUNAS_CADASTRO, MESES, ligar_clientes, montar_carteira, preparar_clientes
 from utils.formats import fmt_num
@@ -96,6 +97,9 @@ if tabela.empty:
     st.info("Nenhum cliente com esses filtros.")
 else:
     mostrar_gestao(tabela, vendas, ano, col_valor, cod_moeda)
+    st.markdown("---")
+    mostrar_curva_abc(tabela, vendas, ano, col_valor, cod_moeda)
+    st.markdown("---")
 
 st.subheader("Clientes da carteira")
 

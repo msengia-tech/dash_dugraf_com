@@ -102,7 +102,7 @@ def mostrar_gestao(tabela: pd.DataFrame, vendas: pd.DataFrame, ano: int, col_val
                 help="Compravam com frequência (3+ meses nos últimos 12) e estão há 60 dias ou mais sem comprar.")
 
     abas = st.tabs(["Vendedores", "Positivação", "Clientes em risco", "Novos e recuperados",
-                    "Concentração (ABC)", "Mix por família", "Regiões"])
+                    "ABC por vendedor", "Mix por família", "Regiões"])
 
     # ---------------------------------------------------------------- vendedores
     with abas[0]:

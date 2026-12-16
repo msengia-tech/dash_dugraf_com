@@ -153,3 +153,49 @@ def mix_por_familia(vendas_ano: pd.DataFrame, perfil: pd.DataFrame, col_valor: s
     t = t.loc[:, t.sum() > 0]
     tot = t.sum(axis=1)
     return t[tot > 0].div(tot[tot > 0], axis=0)
+
+
+# ---------------------------------------------------------------- Curva ABC e Pareto da carteira
+CLASSES_ABC = {"A": "A (até 80%)", "B": "B (80% a 95%)", "C": "C (acima de 95%)"}
+
+
+def ranking_abc(cli: pd.DataFrame, vendas: pd.DataFrame, col_valor: str,
+                inicio: pd.Timestamp, fim: pd.Timestamp) -> pd.DataFrame:
+    """Ranking dos clientes por faturamento no período [inicio, fim], com % e % acumulado.
+    Classe pelo acumulado, como na planilha (regra 80/15/5):
+    A = acumulado até 80%, B = até 95%, C = o resto. Só entram clientes com faturamento > 0."""
+    v = vendas[(vendas["emissao"] >= inicio) & (vendas["emissao"] <= fim)
+               & vendas["cod_cliente"].isin(cli["cod_cliente"])]
+    fat = v.groupby("cod_cliente")[col_valor].sum()
+    fat = fat[fat > 0.005].sort_values(ascending=False)
+    if fat.empty:
+        return pd.DataFrame(columns=["ranking", "cod_cliente", "cliente", "vendedor", "segmento",
+                                     "faturamento", "part", "acumulado", "classe", "nfs"])
+    r = fat.rename("faturamento").reset_index()
+    r["nfs"] = r["cod_cliente"].map(v.groupby("cod_cliente")["nota_fiscal"].nunique()).fillna(0).astype(int)
+    r = r.merge(cli[["cod_cliente", "cliente", "vendedor", "segmento"]], on="cod_cliente", how="left")
+    total = r["faturamento"].sum()
+    r["part"] = r["faturamento"] / total
+    r["acumulado"] = r["part"].cumsum()
+    r["classe"] = "C"
+    r.loc[r["acumulado"] <= 0.95 + 1e-9, "classe"] = "B"
+    r.loc[r["acumulado"] <= 0.80 + 1e-9, "classe"] = "A"
+    r.insert(0, "ranking", range(1, len(r) + 1))
+    return r
+
+
+def resumo_abc(r: pd.DataFrame) -> pd.DataFrame:
+    """Uma linha por classe + total: clientes, faturamento, participação e ticket médio por cliente."""
+    linhas = []
+    total = r["faturamento"].sum()
+    for k, nome in CLASSES_ABC.items():
+        p = r[r["classe"] == k]
+        linhas.append({"classe": nome, "clientes": len(p), "faturamento": p["faturamento"].sum(),
+                       "part": p["faturamento"].sum() / total if total else 0.0,
+                       "ticket": p["faturamento"].sum() / len(p) if len(p) else 0.0})
+    linhas.append({"classe": "Total", "clientes": len(r), "faturamento": total,
+                   "part": 1.0 if total else 0.0, "ticket": total / len(r) if len(r) else 0.0})
+    t = pd.DataFrame(linhas)
+    t[["faturamento", "ticket"]] = t[["faturamento", "ticket"]].round(2)
+    t["part"] = t["part"].round(4)
+    return t
