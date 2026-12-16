@@ -82,12 +82,35 @@ def gerar_pedidos_demo(seed: int = 11) -> pd.DataFrame:
             "filial": rng.choice(_FILIAIS["BRASIL"]),
             "emissao_pedido": hoje - pd.Timedelta(days=int(rng.integers(0, 30))),
             "data_entrega": hoje + pd.Timedelta(days=int(rng.integers(1, 60))),
-            "sit_pedido": 1, "cliente": f"CLIENTE BR {int(rng.integers(1, 61)):03d}",
+            "sit_pedido": 1, "cod_cliente": str(1000 + (n_cli := int(rng.integers(1, 61)))),
+            "cliente": f"CLIENTE BR {n_cli:03d}",
             "pais_cliente": pais, "representante": f"REPRESENTANTE BR {int(rng.integers(1, 9))}",
             "segmento": rng.choice(_SEGMENTOS), "familia": fam, "tipo": tipo,
-            "produto": f"{tipo} {un}", "qtde": qtde, "m2": round(qtde * m2_un, 2),
+            "cod_produto": f"P{_PRODUTOS.index((fam, tipo, un, m2_un, usd_m2)):02d}{un}",
+            "produto": f"{tipo} {un}", "qtde": qtde, "qtde_aberta": qtde, "unidade": un,
+            "m2": round(qtde * m2_un, 2),
             "valor_usd": usd, "valor_brl": round(usd * 5.4, 2), "carregado_em": hoje,
         })
+    return pd.DataFrame(linhas)
+
+
+def gerar_estoque_demo(seed: int = 17) -> pd.DataFrame:
+    """Estoque FICTÍCIO por produto e depósito (mesmas colunas de fato_estoque)."""
+    rng = np.random.default_rng(seed)
+    agora = pd.Timestamp.now(tz="America/Sao_Paulo").floor("min")
+    linhas = []
+    for i, (fam, tipo, un, _m2, _usd) in enumerate(_PRODUTOS):
+        for dep in ("1-100", "1-200"):
+            if rng.random() < 0.3:
+                continue  # nem todo produto tem estoque nos dois depósitos
+            est = float(rng.integers(0, 250))
+            res = float(rng.integers(0, int(est) + 1)) if rng.random() < 0.4 else 0.0
+            linhas.append({
+                "cod_produto": f"P{i:02d}{un}", "produto": f"{tipo} {un}", "deposito": dep,
+                "cod_origem": "011", "familia": fam, "tipo": tipo, "unidade": un,
+                "qtde_estoque": est, "qtde_reserva": res, "qtde_bloqueada": 0.0,
+                "disponivel": est - res, "carregado_em": agora,
+            })
     return pd.DataFrame(linhas)
 
 

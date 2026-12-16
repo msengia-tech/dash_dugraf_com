@@ -8,13 +8,15 @@ import streamlit as st
 from sqlalchemy import text
 
 from .db import get_engine, tem_segredo
-from .demo import gerar_clientes_demo, gerar_pedidos_demo, gerar_vendas_demo
+from .demo import gerar_clientes_demo, gerar_estoque_demo, gerar_pedidos_demo, gerar_vendas_demo
 from .padronizacao import padronizar
 
 QUERIES = Path(__file__).resolve().parent.parent / "queries"
 QUERY_VENDAS = QUERIES / "vendas.sql"
 QUERY_PEDIDOS = QUERIES / "pedidos.sql"
 QUERY_CARTEIRA_VENDAS = QUERIES / "carteira_vendas.sql"
+QUERY_ESTOQUE = QUERIES / "estoque.sql"
+QUERY_PEDIDOS_ESTOQUE = QUERIES / "pedidos_estoque.sql"
 
 
 def usando_demo() -> bool:
@@ -232,3 +234,44 @@ def ultimas_atualizacoes() -> dict | None:
             if t is not None and t.tzinfo is not None:
                 d[campo] = t.tz_convert("America/Sao_Paulo")
     return res
+
+
+# ---------------------------------------------------------------- Estoque por vendedor
+@st.cache_data(ttl=6 * 3600, max_entries=3)
+def _ler_estoque(modo: str) -> pd.DataFrame:
+    if modo == "demo":
+        df = gerar_estoque_demo()
+    else:
+        with get_engine().connect() as conn:
+            df = pd.read_sql_query(text(QUERY_ESTOQUE.read_text(encoding="utf-8")), conn)
+    for c in ("qtde_estoque", "qtde_reserva", "qtde_bloqueada", "disponivel"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
+    return df
+
+
+def carregar_estoque() -> tuple[pd.DataFrame | None, str | None]:
+    """Estoque disponível por produto e depósito. Se não der para ler, (None, motivo)."""
+    try:
+        return _ler_estoque(_modo()), None
+    except Exception as e:
+        return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
+
+
+@st.cache_data(ttl=6 * 3600, max_entries=3)
+def _ler_pedidos_estoque(modo: str) -> pd.DataFrame:
+    if modo == "demo":
+        df = gerar_pedidos_demo()
+    else:
+        with get_engine().connect() as conn:
+            df = pd.read_sql_query(text(QUERY_PEDIDOS_ESTOQUE.read_text(encoding="utf-8")), conn)
+    for c in ("qtde", "qtde_aberta"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
+    return df
+
+
+def carregar_pedidos_estoque() -> tuple[pd.DataFrame | None, str | None]:
+    """Itens dos pedidos em aberto com o código do produto. Se não der para ler, (None, motivo)."""
+    try:
+        return padronizar(_ler_pedidos_estoque(_modo())), None
+    except Exception as e:
+        return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]

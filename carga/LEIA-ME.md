@@ -137,3 +137,22 @@ cliente em cada venda. Não precisa agendar nada novo: vem junto na carga das 11
    `rodar_carga.bat --desde 2026-01-01`
 
 Se o cadastro falhar, as vendas são gravadas normalmente; só o Analítico de Carteira fica com a foto anterior.
+
+---
+
+## Estoque por vendedor, a partir de dez/2026
+
+A carga do Senior agora também lê o **estoque disponível** (`senior_estoque.sql`, tabela E210EST) e grava o
+código do produto e do cliente em cada item de pedido. Vem junto na carga de hora em hora; não precisa agendar nada.
+
+1. Copie de novo para `C:\dugraf_carga` os arquivos da pasta `carga` do ZIP:
+   `carga_senior.py`, `senior_estoque.sql` e `senior_pedidos.sql`.
+2. Confira sem gravar: `rodar_carga.bat --teste`. Ele cria também `teste_estoque_AAAAMMDD.csv`
+   (um produto por depósito, com estoque, reserva, bloqueio e disponível). Compare com o F211
+   (Empresa 1, Filial 1,2, Depósito "1-100","1-200", Origem "001","011","021","051","050", C/ Estoque):
+   o total de **Disp. Fat.** do F211 deve bater com a soma da coluna `disponivel`.
+   Se o `carga.log` disser que não conseguiu ler o estoque, rode
+   `venv\Scripts\python carga_senior.py --colunas E210EST` e mande o resultado.
+3. Grave de verdade: `rodar_carga.bat`.
+
+Se o estoque falhar, as vendas e os pedidos são gravados normalmente; só a aba Estoque por vendedor fica com a foto anterior.
