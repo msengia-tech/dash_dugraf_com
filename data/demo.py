@@ -213,7 +213,89 @@ def gerar_cliente_produto_demo(seed: int = 19) -> pd.DataFrame:
             "pedidos": int(rng.integers(1, 6)), "qtde": float(rng.integers(1, 80)),
             "ultimo_pedido": min(pd.Timestamp(ano, int(rng.integers(1, 13)), 15), hoje),
         }
+    # SKUs de blanqueta (os do Analítico de SKU): cada cliente que já comprou o SKU
+    sai = gerar_saidas_sku_demo()
+    nomes = {k["cod_produto"]: k for k in _skus_demo()}
+    por_ano = sai.groupby(["cod_cliente", "cliente", "cod_produto", "ano"], as_index=False).agg(
+        pedidos=("nfs", "sum"), qtde=("qtde", "sum"), ultimo_pedido=("ultima_saida", "max"))
+    for r in por_ano.itertuples():
+        sku = nomes[r.cod_produto]
+        n_cli = int(r.cod_cliente) - 1000
+        linhas[(r.cod_cliente, r.cod_produto, r.ano)] = {
+            "cod_cliente": r.cod_cliente, "cliente": r.cliente, "cod_produto": r.cod_produto,
+            "produto": sku["produto"], "unidade": "UN", "familia": "BLANQUETA",
+            "representante": f"REPRESENTANTE BR {n_cli % 8 + 1}", "pais_cliente": "BRASIL", "ano": int(r.ano),
+            "pedidos": int(r.pedidos), "qtde": float(r.qtde), "ultimo_pedido": r.ultimo_pedido,
+        }
     return pd.DataFrame(list(linhas.values()))
+
+
+# ---------------------------------------------------------------- Gestão de estoque (fictício)
+# Bobinas compradas inventadas: (código, descrição, tipo, largura m, CMC por m²)
+_BOBINAS_COMPRADAS = [
+    ("BOB0100140", "BLANQUETA MODELO 0100 1.96MM - BOBINA 1400MM", "0100", 1.40, 210.0),
+    ("BOB0200125", "BLANQUETA MODELO 0200 1.96MM - BOBINA 1250MM", "0200", 1.25, 260.0),
+    ("BOB0300106", "BLANQUETA MODELO 0300 1.70MM - BOBINA 1060MM", "0300", 1.06, 185.0),
+    ("BOB0400140", "BLANQUETA MODELO 0400 1.95MM - BOBINA 1400MM", "0400", 1.40, 330.0),
+    ("BOB0500125", "BLANQUETA MODELO 0500 1.15MM - BOBINA 1250MM", "0500", 1.25, 150.0),
+]
+_OUTROS_ESTOQUE = [  # (origem, tipo, unidade, CMC)
+    ("CHAPA COMPRADA", "CHAPA CTP", "UN", 45.0), ("PANO COMPRADO", "PANO LIMPEZA ROLO", "UN", 380.0),
+    ("BARRA COMPRADA", "BARRA ACO", "UN", 6.0), ("FITA", "FITA DUPLA FACE", "UN", 90.0),
+    ("QUIMICO", "LAVADOR", "LT", 35.0),
+]
+
+
+def gerar_estoque_fotos_demo(seed: int = 31, n_fotos: int = 8) -> pd.DataFrame:
+    """Fotos FICTÍCIAS do estoque por lote, uma a cada 2 semanas (mesmas colunas de fato_estoque_foto)."""
+    rng = np.random.default_rng(seed)
+    hoje = pd.Timestamp.today().normalize()
+    datas = [hoje - pd.Timedelta(days=14 * k) for k in range(n_fotos - 1, -1, -1)]
+    itens = []
+    for cod, desc, tipo, larg, cmc in _BOBINAS_COMPRADAS:
+        for n in range(int(rng.integers(2, 6))):
+            itens.append(dict(cod_produto=cod, produto=desc, origem="BLANQUETA COMPRADA", tipo=tipo, unidade="M2",
+                              largura=larg, comprimento=0.0, cmc=cmc, nacional_importado="IMPORTADO",
+                              lote=f"L{cod[-4:]}{n:02d}", qtde=float(rng.integers(20, 400)), deposito="1-200"))
+    for sku in _skus_demo():
+        if rng.random() < 0.35:
+            continue
+        for n in range(int(rng.integers(1, 3))):
+            area = sku["largura"] * sku["comprimento"]
+            itens.append(dict(cod_produto=sku["cod_produto"], produto=sku["produto"], origem="BLANQUETA PRODUZIDA",
+                              tipo=sku["modelo"], unidade="UN", largura=sku["largura"],
+                              comprimento=sku["comprimento"], cmc=round(area * 240, 2),
+                              nacional_importado="NACIONAL", lote=f"P{n:03d}", qtde=float(rng.integers(1, 60)),
+                              deposito=str(rng.choice(["1-100", "1-200"]))))
+    for k, (origem, tipo, un, cmc) in enumerate(_OUTROS_ESTOQUE):
+        for n in range(int(rng.integers(2, 5))):
+            itens.append(dict(cod_produto=f"OUT{k:02d}{n:02d}", produto=f"{tipo} {n + 1}", origem=origem, tipo=tipo,
+                              unidade=un, largura=0.0, comprimento=0.0, cmc=cmc, nacional_importado="NACIONAL",
+                              lote="0000SLA", qtde=float(rng.integers(5, 300)), deposito="1-100"))
+    linhas = []
+    for item in itens:
+        # cada lote tem uma "data da última movimentação" que às vezes anda (houve venda/entrada)
+        ultimo = datas[0] - pd.Timedelta(days=int(rng.choice([5, 20, 45, 75, 110, 200, 400])))
+        qtde = item["qtde"]
+        parado = rng.random() < 0.45  # lote encalhado: não se mexe em nenhuma foto
+        for d in datas:
+            if not parado and rng.random() < 0.5:
+                ultimo = d - pd.Timedelta(days=int(rng.integers(0, 10)))
+                qtde = max(0.0, qtde * float(rng.uniform(0.6, 1.3)))
+            if qtde <= 0:
+                continue
+            area = item["largura"] * item["comprimento"]
+            m2 = qtde if item["unidade"] == "M2" else (qtde * area if area > 0 else None)
+            linhas.append({
+                "data_foto": d.date(), "deposito": item["deposito"], "cod_produto": item["cod_produto"],
+                "produto": item["produto"], "cod_origem": "", "origem": item["origem"],
+                "familia": item["origem"].split()[0], "tipo": item["tipo"],
+                "nacional_importado": item["nacional_importado"], "unidade": item["unidade"],
+                "lote": item["lote"], "largura": item["largura"], "comprimento": item["comprimento"],
+                "qtde": round(qtde, 2), "m2": m2, "cmc": item["cmc"], "valor": round(qtde * item["cmc"], 2),
+                "ultima_entrada": ultimo.date(), "ultima_saida": None, "dias_sem_mov": int((d - ultimo).days),
+            })
+    return pd.DataFrame(linhas)
 
 
 _UFS = {

@@ -59,7 +59,8 @@ def _preparar_oracle():
 
 TABELAS_SENIOR = ["E140NFV", "E140IPV", "E001TNS", "E075PRO", "E012FAM",
                   "E083ORI", "E085CLI", "E026RAM", "E090REP", "E006PAI",
-                  "E440NFC", "E440IPC", "E120PED", "E120IPD", "E031MOE", "E210EST"]
+                  "E440NFC", "E440IPC", "E120PED", "E120IPD", "E031MOE", "E210EST",
+                  "E210DLS", "E210MVP", "E075DER"]
 
 
 def _conectar_oracle():
@@ -131,6 +132,24 @@ def ler_estoque() -> pd.DataFrame | None:
         log.exception("Não consegui ler o estoque; a aba Estoque por vendedor fica com a foto anterior. "
                       "Rode: venv\\Scripts\\python carga_senior.py --colunas E210EST")
         return None
+
+
+def ler_estoque_lote() -> pd.DataFrame | None:
+    """Estoque por produto x depósito x lote com CMC e datas de movimento (aba Gestão de estoque).
+    Tenta primeiro as datas por lote; se o E210MVP não tiver lote, usa as do produto no depósito.
+    Se falhar, a carga de vendas segue normalmente."""
+    erros = []
+    for arquivo in ("senior_estoque_lote.sql", "senior_estoque_lote_sem_mov_lote.sql"):
+        try:
+            with _conectar_oracle() as conn:
+                lotes = _consultar(conn, arquivo)
+            log.info("Senior: %s linhas de estoque por lote (%s)", len(lotes), arquivo)
+            return lotes
+        except Exception as e:
+            erros.append(f"{arquivo}: {str(e).splitlines()[0]}")
+    log.error("Não consegui ler o estoque por lote; a aba Gestão de estoque fica sem a foto de hoje (%s). "
+              "Rode: venv\\Scripts\\python carga_senior.py --colunas E210DLS,E210MVP,E075DER", " | ".join(erros))
+    return None
 
 
 HISTORICO_PEDIDOS_DESDE = dt.date(2020, 1, 1)
@@ -509,6 +528,69 @@ def transformar_estoque(df: pd.DataFrame) -> pd.DataFrame:
     return agg[COLUNAS_ESTOQUE]
 
 
+COLUNAS_ESTOQUE_FOTO = [
+    "data_foto", "deposito", "cod_produto", "produto", "cod_origem", "origem", "familia", "tipo",
+    "nacional_importado", "unidade", "lote", "largura", "comprimento", "qtde", "m2", "cmc", "valor",
+    "ultima_entrada", "ultima_saida", "dias_sem_mov",
+]
+
+
+def transformar_estoque_lote(df: pd.DataFrame, data_foto: dt.date) -> pd.DataFrame:
+    """Foto do estoque do dia, uma linha por depósito x produto x lote (derivações somadas).
+    Valor = quantidade x CMC. Dias sem movimentação = data da foto - a mais recente entre a última
+    entrada e a última saída do lote (como a coluna "Dias sem Movimentação" da planilha)."""
+    if df.empty:
+        return pd.DataFrame(columns=COLUNAS_ESTOQUE_FOTO)
+    df = df.copy()
+
+    def _col(nome: str) -> pd.Series:
+        return df[nome] if nome in df.columns else pd.Series([None] * len(df), index=df.index)
+
+    df["cod_produto"] = df["codpro"].astype(str).str.strip()
+    df["deposito"] = _col("coddep").fillna("").astype(str).str.strip()
+    df["lote"] = _col("codlot").fillna("").astype(str).str.strip()
+    df["qtde"] = pd.to_numeric(_col("qtdest"), errors="coerce").fillna(0.0)
+    df["cmc"] = pd.to_numeric(_col("cmc"), errors="coerce")
+    for c in ("ultima_entrada", "ultima_saida"):
+        df[c] = pd.to_datetime(_col(c), errors="coerce")
+    df["origem"] = _col("origem_produto").fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    df["familia"] = df["origem"].str.split().str[0]
+    df["tipo"] = (_col("familia_senior").fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+                  .str.replace(r"\s+PROD(\s+(M2|UN))?\s*$", "", regex=True))
+    # origem fiscal como na planilha: 0 e 500 nacional, 100 e 200 importado
+    cod_str = _col("cod_str").fillna("").astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+    df["nacional_importado"] = cod_str.map({"0": "NACIONAL", "500": "NACIONAL",
+                                            "100": "IMPORTADO", "200": "IMPORTADO"}).fillna("AJUSTAR CADASTRO")
+    for c in ("produto", "unidade"):
+        df[c] = _col(c).fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
+    df["cod_origem"] = _col("cod_origem").fillna("").astype(str).str.strip()
+    df["largura"] = pd.to_numeric(_col("largura"), errors="coerce")
+    df["comprimento"] = pd.to_numeric(_col("comprimento"), errors="coerce")
+    chave = ["deposito", "cod_produto", "lote"]
+    agg = df.groupby(chave, as_index=False).agg(
+        produto=("produto", "first"), cod_origem=("cod_origem", "first"), origem=("origem", "first"),
+        familia=("familia", "first"), tipo=("tipo", "first"), nacional_importado=("nacional_importado", "first"),
+        unidade=("unidade", "first"), largura=("largura", "first"), comprimento=("comprimento", "first"),
+        qtde=("qtde", "sum"), cmc=("cmc", "max"), ultima_entrada=("ultima_entrada", "max"),
+        ultima_saida=("ultima_saida", "max"),
+    )
+    agg = agg[agg["qtde"] > 0]
+    agg["valor"] = (agg["qtde"] * agg["cmc"].fillna(0.0)).round(2)
+    # m² como na planilha: M2 é a própria quantidade; FL/PC/UN com largura e fibra = larg x fibra x qtde
+    area = agg["largura"] * agg["comprimento"]
+    agg["m2"] = None
+    agg.loc[agg["unidade"].eq("M2"), "m2"] = agg["qtde"]
+    por_peca = agg["unidade"].isin(["FL", "PC", "UN"]) & (area > 0)
+    agg.loc[por_peca, "m2"] = (area * agg["qtde"])[por_peca]
+    agg["m2"] = pd.to_numeric(agg["m2"], errors="coerce")
+    ultimo = agg[["ultima_entrada", "ultima_saida"]].max(axis=1)
+    agg["dias_sem_mov"] = (pd.Timestamp(data_foto) - ultimo).dt.days.astype("Int64")
+    agg["data_foto"] = data_foto
+    for c in ("ultima_entrada", "ultima_saida"):
+        agg[c] = agg[c].dt.date
+    return agg[COLUNAS_ESTOQUE_FOTO]
+
+
 # ---------------------------------------------------------------- gravação
 CRIAR_CLIENTES = """
 ALTER TABLE fato_vendas ADD COLUMN IF NOT EXISTS cod_cliente text;
@@ -585,10 +667,35 @@ END $$;
 """
 
 
+# Gestão de estoque: uma foto por dia. Depois de 60 dias fica só a última foto de cada semana.
+CRIAR_ESTOQUE_FOTO = """
+CREATE TABLE IF NOT EXISTS fato_estoque_foto (
+    data_foto date NOT NULL, deposito text, cod_produto text NOT NULL, produto text, cod_origem text,
+    origem text, familia text, tipo text, nacional_importado text, unidade text, lote text,
+    largura numeric, comprimento numeric, qtde numeric, m2 numeric, cmc numeric, valor numeric,
+    ultima_entrada date, ultima_saida date, dias_sem_mov integer, fonte text DEFAULT 'SENIOR',
+    carregado_em timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_fato_estoque_foto_data ON fato_estoque_foto (data_foto);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    GRANT SELECT ON fato_estoque_foto TO painel_leitura;
+  END IF;
+END $$;
+"""
+
+LIMPAR_FOTOS_ANTIGAS = """
+DELETE FROM fato_estoque_foto f
+WHERE f.data_foto < CURRENT_DATE - 60
+  AND f.data_foto <> (SELECT max(g.data_foto) FROM fato_estoque_foto g
+                      WHERE date_trunc('week', g.data_foto) = date_trunc('week', f.data_foto))
+"""
+
 def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax: pd.DataFrame,
            data_ini: dt.date, inicio: dt.datetime, clientes: pd.DataFrame | None = None,
            estoque: pd.DataFrame | None = None, cliente_produto: pd.DataFrame | None = None,
-           produtos: pd.DataFrame | None = None, saidas_sku: pd.DataFrame | None = None) -> None:
+           produtos: pd.DataFrame | None = None, saidas_sku: pd.DataFrame | None = None,
+           estoque_foto: pd.DataFrame | None = None) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -639,6 +746,15 @@ def gravar(fato: pd.DataFrame, devol: pd.DataFrame, pedidos: pd.DataFrame, ptax:
             conn.execute(text("DELETE FROM fato_saida_sku"))
             saidas_sku.to_sql("fato_saida_sku", conn, if_exists="append", index=False, method="multi",
                               chunksize=2000)
+
+        # Gestão de estoque: foto do dia (troca a de hoje, guarda as anteriores)
+        if estoque_foto is not None and len(estoque_foto):
+            conn.execute(text(CRIAR_ESTOQUE_FOTO))
+            conn.execute(text("DELETE FROM fato_estoque_foto WHERE data_foto = :d"),
+                         {"d": estoque_foto["data_foto"].iloc[0]})
+            estoque_foto.to_sql("fato_estoque_foto", conn, if_exists="append", index=False, method="multi",
+                                chunksize=2000)
+            conn.execute(text(LIMPAR_FOTOS_ANTIGAS))
 
         conn.execute(text("DELETE FROM taxa_cambio WHERE data >= :d"), {"d": ptax["data"].min().date()})
         ptax.assign(data=ptax["data"].dt.date).to_sql("taxa_cambio", conn, if_exists="append", index=False)
@@ -707,7 +823,14 @@ def main() -> int:
         pro_bruto, sai_bruto = ler_sku()
         produtos = transformar_produtos(pro_bruto) if pro_bruto is not None else None
         saidas_sku = transformar_saidas_sku(sai_bruto) if sai_bruto is not None else None
+        lote_bruto = ler_estoque_lote()
+        estoque_foto = transformar_estoque_lote(lote_bruto, hoje) if lote_bruto is not None else None
         if a.teste:
+            if estoque_foto is not None:
+                saida_ef = PASTA / f"teste_estoque_lote_{hoje:%Y%m%d}.csv"
+                estoque_foto.to_csv(saida_ef, index=False, sep=";", decimal=",", encoding="utf-8-sig")
+                log.info("TESTE: %s lotes em estoque (R$ %.2f a CMC) salvos em %s", len(estoque_foto),
+                         estoque_foto["valor"].sum(), saida_ef)
             if produtos is not None:
                 saida_pr = PASTA / f"teste_produtos_{hoje:%Y%m%d}.csv"
                 produtos.to_csv(saida_pr, index=False, sep=";", decimal=",", encoding="utf-8-sig")
@@ -739,7 +862,7 @@ def main() -> int:
                 log.info("TESTE: %s clientes salvos em %s", len(clientes), saida_c)
         else:
             gravar(fato, devol, pedidos, ptax, data_ini, inicio, clientes, estoque, cliente_produto,
-                   produtos, saidas_sku)
+                   produtos, saidas_sku, estoque_foto)
         return 0
     except Exception:
         log.exception("A carga falhou")

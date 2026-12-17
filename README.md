@@ -57,6 +57,29 @@ janeiro de 2 anos atrás). Cálculos em `transforms/analitico_sku.py`.
 - **Compra por bobina ideal**: soma em m² da sugestão de compra de cada bobina.
 - **Detalhe do SKU**: saída mês a mês com a média usada no farol.
 
+## Gestão de estoque
+
+Página `paginas/5_Gestão_de_Estoque.py`: o relatório que ficava na planilha "Dashboard Gestão de Estoque"
+(abas Slow Dashboard, Consulta Clientes e Estoque Lista). Lê `fato_estoque_foto`: uma foto do estoque por
+depósito x produto x lote a cada carga (todos os depósitos e origens), com o custo médio (CMC, `E075DER.PreMed`)
+e as datas da última entrada e saída do lote (`E210MVP`). Depois de 60 dias fica só a última foto de cada semana.
+Cálculos em `transforms/gestao_estoque.py`.
+
+- **Idade do estoque**: valor (quantidade x CMC) por faixa de dias sem movimentação (até 30, 31 a 60, 61 a 90 e
+  acima de 90), por origem do produto e a evolução entre as fotos, com o % acima de 90 dias contra a meta (padrão 20%).
+- **Diagnóstico**: textos gerados a partir das duas últimas fotos (na planilha eram escritos à mão).
+- **Slow moving por SKU**: os SKUs parados há mais de N dias (padrão 90), gráfico valor x dias (tamanho = m²) e a
+  evolução de cada SKU nas últimas 6 fotos (reduziu / aumentou / manteve).
+- **Estoque x sob pedido**: pelo histórico de pedidos (`fato_cliente_produto`). Estoque = pedido por 2 ou mais
+  clientes desde o ano passado; sob pedido = menos clientes; sem pedido de cliente = ninguém pediu (bobinas,
+  matéria-prima ou item parado). As duas regras ficam na barra lateral.
+- **Clientes para o slow**: quem já pediu o mesmo SKU parado e quem pediu SKUs do mesmo produto e tipo com medidas
+  que cabem no item (similaridade).
+- **Lista de estoque**: todos os lotes (ou só os parados há mais de N dias), com CSV.
+
+Histórico da planilha: `carga/importar_historico_estoque.py` grava as fotos da aba db_slow (CSV) que ainda não
+estão no banco.
+
 ## Modo de teste
 
 Sem a seção `[database]` nos Secrets, o painel abre com **dados fictícios** e mostra um aviso amarelo. Sem `[auth]`, não pede login. O modelo dos Secrets está em `.streamlit/secrets.toml.example`.
