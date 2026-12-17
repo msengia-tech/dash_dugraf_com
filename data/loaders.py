@@ -8,8 +8,8 @@ import streamlit as st
 from sqlalchemy import text
 
 from .db import get_engine, tem_segredo
-from .demo import (gerar_cliente_produto_demo, gerar_clientes_demo, gerar_estoque_demo, gerar_pedidos_demo,
-                   gerar_produtos_demo, gerar_saidas_sku_demo, gerar_vendas_demo)
+from .demo import (gerar_cliente_produto_demo, gerar_clientes_demo, gerar_estoque_demo, gerar_estoque_fotos_demo,
+                   gerar_pedidos_demo, gerar_produtos_demo, gerar_saidas_sku_demo, gerar_vendas_demo)
 from .padronizacao import padronizar
 
 QUERIES = Path(__file__).resolve().parent.parent / "queries"
@@ -21,6 +21,7 @@ QUERY_PEDIDOS_ESTOQUE = QUERIES / "pedidos_estoque.sql"
 QUERY_CLIENTE_PRODUTO = QUERIES / "cliente_produto.sql"
 QUERY_PRODUTOS = QUERIES / "produtos.sql"
 QUERY_SAIDAS_SKU = QUERIES / "saidas_sku.sql"
+QUERY_ESTOQUE_FOTO = QUERIES / "estoque_foto.sql"
 # Analítico de SKU: tabelas de cada país (o México tem as suas, gravadas pela carga_mexico.py)
 QUERIES_SKU = {"BRASIL": (QUERY_PRODUTOS, QUERY_SAIDAS_SKU),
                "MEXICO": (QUERIES / "produtos_mx.sql", QUERIES / "saidas_sku_mx.sql")}
@@ -351,5 +352,37 @@ def carregar_saidas_sku(pais: str = "BRASIL") -> tuple[pd.DataFrame | None, str 
     """Saídas por produto x cliente x mês. Se não der para ler, (None, motivo)."""
     try:
         return _ler_saidas_sku(_modo(), pais), None
+    except Exception as e:
+        return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
+
+
+# ---------------------------------------------------------------- Gestão de estoque
+@st.cache_data(ttl=6 * 3600, max_entries=3)
+def _ler_estoque_fotos(modo: str, n_fotos: int) -> pd.DataFrame:
+    if modo == "demo":
+        df = gerar_estoque_fotos_demo()
+        df = df[df["data_foto"].isin(sorted(df["data_foto"].unique())[-n_fotos:])]
+    else:
+        with get_engine().connect() as conn:
+            df = pd.read_sql_query(text(QUERY_ESTOQUE_FOTO.read_text(encoding="utf-8")), conn,
+                                   params={"n_fotos": int(n_fotos)})
+    df["data_foto"] = pd.to_datetime(df["data_foto"])
+    for c in ("ultima_entrada", "ultima_saida"):
+        df[c] = pd.to_datetime(df[c], errors="coerce")
+    for c in ("largura", "comprimento", "qtde", "m2", "cmc", "valor", "dias_sem_mov"):
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    for c in ("qtde_reservada", "valor_reservado"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0) if c in df else 0.0
+    df["cod_produto"] = df["cod_produto"].astype(str).str.strip()
+    for c in ("deposito", "produto", "origem", "familia", "tipo", "nacional_importado", "unidade", "lote"):
+        df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip()
+    return df
+
+
+def carregar_estoque_fotos(n_fotos: int = 12) -> tuple[pd.DataFrame | None, str | None]:
+    """Fotos do estoque por lote (CMC e dias sem movimentação), as n_fotos mais recentes.
+    Se não der para ler, (None, motivo)."""
+    try:
+        return _ler_estoque_fotos(_modo(), int(n_fotos)), None
     except Exception as e:
         return None, str(getattr(e, "orig", e)).strip().splitlines()[0][:300]
