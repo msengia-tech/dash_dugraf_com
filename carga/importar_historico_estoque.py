@@ -72,6 +72,8 @@ def ler_planilha(arquivo: Path) -> pd.DataFrame:
     df["origem"] = df["origem"].replace("", "NÃO INFORMADO")
     df["familia"] = df["origem"].str.split().str[0]
     df["dias_sem_mov"] = df["dias_sem_mov"].round().astype("Int64")
+    df["qtde_reservada"] = 0.0  # a planilha não tem reserva
+    df["valor_reservado"] = 0.0
     df["fonte"] = "PLANILHA"
     return df
 
