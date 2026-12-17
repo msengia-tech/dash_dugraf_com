@@ -278,6 +278,7 @@ def gerar_estoque_fotos_demo(seed: int = 31, n_fotos: int = 8) -> pd.DataFrame:
         ultimo = datas[0] - pd.Timedelta(days=int(rng.choice([5, 20, 45, 75, 110, 200, 400])))
         qtde = item["qtde"]
         parado = rng.random() < 0.45  # lote encalhado: não se mexe em nenhuma foto
+        reserva = float(rng.choice([0.0] * 6 + [0.3, 1.0]))  # parte do lote já separada para um pedido
         for d in datas:
             if not parado and rng.random() < 0.5:
                 ultimo = d - pd.Timedelta(days=int(rng.integers(0, 10)))
@@ -294,6 +295,7 @@ def gerar_estoque_fotos_demo(seed: int = 31, n_fotos: int = 8) -> pd.DataFrame:
                 "lote": item["lote"], "largura": item["largura"], "comprimento": item["comprimento"],
                 "qtde": round(qtde, 2), "m2": m2, "cmc": item["cmc"], "valor": round(qtde * item["cmc"], 2),
                 "ultima_entrada": ultimo.date(), "ultima_saida": None, "dias_sem_mov": int((d - ultimo).days),
+                "qtde_reservada": (res := round(qtde * reserva, 2)), "valor_reservado": round(res * item["cmc"], 2),
             })
     return pd.DataFrame(linhas)
 

@@ -4,6 +4,8 @@
      - Todos os depósitos e todas as origens com saldo (compradas e produzidas), Empresa 1.
      - Saldo por lote: E210DLS (dls.* traz todas as quantidades; a carga usa QtdEst).
      - CMC: preço médio da derivação (E075DER.PreMed), o mesmo da coluna PreMed do db_produtos.
+     - Reservado: QtdRes do lote (se o E210DLS tiver) ou do produto no depósito (E210EST), que a carga
+       distribui pelos lotes mais antigos primeiro. O reservado já tem pedido e sai do slow moving.
      - Última entrada / saída: maior data de movimento do lote (E210MVP, EstEos = E / S).
    Se o E210MVP do seu Senior não tiver o lote, a carga tenta o senior_estoque_lote_sem_mov_lote.sql. */
 SELECT
@@ -18,11 +20,14 @@ SELECT
     pro.ComPro                                   AS comprimento,
     pro.CodStr                                   AS cod_str,
     der.PreMed                                   AS cmc,
+    est.QtdRes                                   AS qtd_res_deposito,
     mov.ultima_entrada,
     mov.ultima_saida
 FROM E210DLS dls
 JOIN E075PRO pro ON pro.CodEmp = dls.CodEmp AND pro.CodPro = dls.CodPro
 LEFT JOIN E075DER der ON der.CodEmp = dls.CodEmp AND der.CodPro = dls.CodPro AND der.CodDer = dls.CodDer
+LEFT JOIN E210EST est ON est.CodEmp = dls.CodEmp AND est.CodPro = dls.CodPro AND est.CodDer = dls.CodDer
+                     AND est.CodDep = dls.CodDep
 LEFT JOIN E012FAM fam ON fam.CodEmp = pro.CodEmp AND fam.CodFam = pro.CodFam
 LEFT JOIN E083ORI ori ON ori.CodEmp = pro.CodEmp AND ori.CodOri = pro.CodOri
 LEFT JOIN (

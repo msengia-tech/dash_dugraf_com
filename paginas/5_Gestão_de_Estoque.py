@@ -38,7 +38,8 @@ if fotos is None or fotos.empty:
 cli_prod, _ = carregar_cliente_produto()
 produtos, _ = carregar_produtos("BRASIL")
 
-CORES = {FAIXAS[0]: "#57bb8a", FAIXAS[1]: "#f6c344", FAIXAS[2]: "#f08a3c", FAIXAS[3]: "#e0453a"}
+CORES = {FAIXAS[0]: "#57bb8a", FAIXAS[1]: "#f6c344", FAIXAS[2]: "#f08a3c", FAIXAS[3]: "#e0453a",
+         "Reservado": "#8a8f98"}
 ANO = pd.Timestamp.today().year
 
 
@@ -115,23 +116,26 @@ foto_ant = base[base["data_foto"] == anterior] if anterior is not None else None
 
 st.caption(
     f"Saldo de {_data(data_sel)}, a custo médio (CMC × quantidade), todos os depósitos e origens. "
-    "Dias sem movimentação = dias desde a última entrada ou saída do lote. "
+    "Dias sem movimentação = dias desde a última entrada ou saída do lote. O que já está reservado para "
+    "pedidos não conta como parado: fica fora das faixas de idade e do slow moving, mas soma no custo total. "
     + (f"Comparação com a foto de {_data(anterior)}. " if anterior is not None else "")
     + ("Filtros: " + "; ".join(k + ": " + ", ".join(v) for k, v in escolhas.items()) + "." if escolhas else ""))
 
 # ---------------------------------------------------------------- KPIs
 fx = por_faixa(foto)
 fx_ant = por_faixa(foto_ant) if foto_ant is not None else None
-total = fx["valor"].sum()
+reservado = foto["valor_reservado"].sum()
+total = fx["valor"].sum() + reservado
+total_ant = None if foto_ant is None else fx_ant["valor"].sum() + foto_ant["valor_reservado"].sum()
 c = st.columns(6)
-c[0].metric("Custo do estoque", _rs_curto(total), help=_rs(total),
-            delta=None if fx_ant is None else _delta(total - fx_ant["valor"].sum()), delta_color="inverse")
+c[0].metric("Custo do estoque", _rs_curto(total), help=f"{_rs(total)}, com {_rs(reservado)} reservados para pedidos",
+            delta=None if total_ant is None else _delta(total - total_ant), delta_color="inverse")
 for col, r in zip(c[1:5], fx.itertuples()):
     d = None if fx_ant is None else r.valor - fx_ant.loc[fx_ant["faixa"] == r.faixa, "valor"].sum()
     col.metric(r.faixa, _rs_curto(r.valor), delta=_delta(d), delta_color="inverse",
                help=f"{_rs(r.valor)}, {_pct(r.pct)} do custo do estoque")
 pc = fx.loc[fx["faixa"] == CRITICA, "pct"].iloc[0] if total else 0.0
-pc_ant = fx_ant.loc[fx_ant["faixa"] == CRITICA, "pct"].iloc[0] if fx_ant is not None and fx_ant["valor"].sum() else None
+pc_ant = fx_ant.loc[fx_ant["faixa"] == CRITICA, "pct"].iloc[0] if total_ant else None
 c[5].metric("% acima de 90 dias", _pct(pc), help=f"Meta: abaixo de {_pct(meta)}",
             delta=None if pc_ant is None else f"{(pc - pc_ant) * 100:+.2f}".replace(".", ",") + " p.p.",
             delta_color="inverse")
@@ -139,7 +143,9 @@ c[5].metric("% acima de 90 dias", _pct(pc), help=f"Meta: abaixo de {_pct(meta)}"
 # estoque x sob pedido
 pol = foto.groupby("politica")["valor"].sum()
 pol_crit = foto[foto["faixa"] == CRITICA].groupby("politica")["valor"].sum()
-c = st.columns(3)
+c = st.columns(4)
+c[3].metric("Reservado para pedidos", _rs_curto(reservado), help=f"{_rs(reservado)}: já separado para pedidos, "
+            "fora do slow moving", delta=None if foto_ant is None else _delta(reservado - foto_ant["valor_reservado"].sum()))
 for col, p in zip(c, POLITICAS):
     col.metric(p, _rs_curto(pol.get(p, 0.0)), help=_rs(pol.get(p, 0.0)))
     col.caption(f"Acima de 90 dias: {_rs(pol_crit.get(p, 0.0))} "
@@ -152,8 +158,9 @@ aba_global, aba_diag, aba_slow, aba_cli, aba_lista = st.tabs(
 with aba_global:
     g1, g2 = st.columns([1, 1.6])
     with g1:
-        fig = go.Figure(go.Pie(labels=fx["faixa"], values=fx["valor"], hole=0.55, sort=False,
-                               marker_colors=[CORES[f] for f in fx["faixa"]], texttemplate="%{percent:.1%}",
+        rotulos = list(fx["faixa"]) + ["Reservado"]
+        fig = go.Figure(go.Pie(labels=rotulos, values=list(fx["valor"]) + [reservado], hole=0.55, sort=False,
+                               marker_colors=[CORES[f] for f in rotulos], texttemplate="%{percent:.1%}",
                                hovertemplate="%{label}<br>R$ %{value:,.0f}<extra></extra>"))
         fig.update_layout(title="Custo do estoque por dias sem movimento", height=380, margin=dict(t=50, b=10),
                           legend=dict(orientation="h"), separators=",.")
@@ -161,7 +168,8 @@ with aba_global:
     with g2:
         po = por_origem(foto)
         fig = go.Figure([go.Bar(name=f, y=po.index, x=po[f], orientation="h", marker_color=CORES[f],
-                                hovertemplate="%{y}<br>" + f + ": R$ %{x:,.0f}<extra></extra>") for f in FAIXAS])
+                                hovertemplate="%{y}<br>" + f + ": R$ %{x:,.0f}<extra></extra>")
+                         for f in FAIXAS + ["Reservado"]])
         fig.update_layout(barmode="stack", title="Custo por origem do produto e faixa de dias sem movimento",
                           height=380, margin=dict(t=50, b=10), yaxis=dict(autorange="reversed"),
                           legend=dict(orientation="h"), separators=",.")
@@ -169,7 +177,7 @@ with aba_global:
 
     ev = evolucao_faixas(base)
     fig = go.Figure([go.Bar(name=f, x=[_data(d) for d in ev.index], y=ev[f], marker_color=CORES[f],
-                            hovertemplate=f + ": R$ %{y:,.0f}<extra></extra>") for f in FAIXAS])
+                            hovertemplate=f + ": R$ %{y:,.0f}<extra></extra>") for f in FAIXAS + ["Reservado"]])
     fig.add_trace(go.Scatter(name="% acima de 90 dias", x=[_data(d) for d in ev.index], y=ev["% crítico"],
                              yaxis="y2", mode="lines+markers+text", line=dict(color="#333", width=3),
                              text=[_pct(v) for v in ev["% crítico"]], textposition="top center",
@@ -183,10 +191,10 @@ with aba_global:
     st.plotly_chart(fig, width="stretch")
     tab = ev.reset_index().rename(columns={"data_foto": "Data do saldo"})
     tab["Data do saldo"] = tab["Data do saldo"].map(_data)
-    st.dataframe(tab.style.format(_rs, subset=FAIXAS + ["Total"]).format(_pct, subset=["% crítico"]),
+    st.dataframe(tab.style.format(_rs, subset=FAIXAS + ["Reservado", "Total"]).format(_pct, subset=["% crítico"]),
                  hide_index=True, width="stretch")
     po_tab = po.reset_index().rename(columns={"origem": "Origem"})
-    st.dataframe(po_tab.style.format(_rs, subset=FAIXAS + ["Total"]), hide_index=True, width="stretch")
+    st.dataframe(po_tab.style.format(_rs, subset=FAIXAS + ["Reservado", "Total"]), hide_index=True, width="stretch")
 
 # ---------------------------------------------------------------- diagnóstico
 with aba_diag:
@@ -233,13 +241,13 @@ with aba_slow:
         tab = top.merge(ev_sku[["status", "ajuste", "evolucao"]], left_on="cod_produto", right_index=True)
         cols = {"cod_produto": "Cód Produto", "produto": "Produto", "origem": "Origem", "tipo": "Família / modelo",
                 "politica": "Estoque × sob pedido", "clientes_pedido": "Clientes que pediram", "unidade": "UM",
-                "lotes": "Lotes", "qtde": "Qtde", "m2": "m²", "dias_medio": "Média dias", "valor": "Valor (R$)",
+                "lotes": "Lotes", "qtde": "Qtde livre", "m2": "m²", "dias_medio": "Média dias", "valor": "Valor (R$)",
                 "ultima_mov": "Última movimentação", "status": "Status", "ajuste": "% Ajuste",
                 "evolucao": f"Evolução ({len(datas_ev)} fotos)"}
         tela = tab[list(cols)].rename(columns=cols)
         tela["Última movimentação"] = tela["Última movimentação"].map(_data)
         st.dataframe(
-            tela.style.format(_rs, subset=["Valor (R$)"]).format(_n, subset=["Qtde", "m²"])
+            tela.style.format(_rs, subset=["Valor (R$)"]).format(_n, subset=["Qtde livre", "m²"])
             .format(lambda v: _n(v, "#,##0"), subset=["Média dias"]).format(_pct, subset=["% Ajuste"]),
             hide_index=True, width="stretch",
             column_config={cols["evolucao"]: st.column_config.LineChartColumn(
@@ -325,18 +333,20 @@ with aba_lista:
     dias_lista = l1.number_input("Só lotes parados há mais de (dias)", 0, 720, 0, 15,
                                  help="0 = todo o estoque. 60 = a antiga aba \"Estoque Lista > 60\".")
     lista = foto[foto["dias_sem_mov"].fillna(10 ** 6) > dias_lista] if dias_lista else foto
-    l2.metric("Lotes / valor", f"{fmt_num(len(lista))} · {_rs_curto(lista['valor'].sum())}")
+    l2.metric("Lotes / valor", f"{fmt_num(len(lista))} · {_rs_curto(lista['valor_total'].sum())}")
     cols = {"deposito": "Depósito", "origem": "Origem", "familia": "Produto", "tipo": "Família / modelo",
             "cod_produto": "Cód Produto", "produto": "Descrição", "politica": "Estoque × sob pedido",
             "nacional_importado": "Nacional / importado", "unidade": "UM", "lote": "Lote", "largura": "Largura",
-            "comprimento": "Fibra", "qtde": "Quantidade", "m2": "m²", "cmc": "CMC", "valor": "Valor (R$)",
+            "comprimento": "Fibra", "qtde_total": "Quantidade", "qtde_reservada": "Reservada", "m2": "m² livre",
+            "cmc": "CMC", "valor_total": "Valor (R$)", "valor": "Valor livre (R$)",
             "ultima_entrada": "Última entrada", "ultima_saida": "Última saída", "dias_sem_mov": "Dias sem mov.",
             "faixa": "Faixa"}
-    tela = lista.sort_values("valor", ascending=False)[list(cols)].rename(columns=cols)
+    tela = lista.sort_values("valor_total", ascending=False)[list(cols)].rename(columns=cols)
     for c in ("Última entrada", "Última saída"):
         tela[c] = tela[c].map(_data)
     tela["Faixa"] = tela["Faixa"].astype(str)
-    st.dataframe(tela.style.format(_n, subset=["Quantidade", "m²", "CMC"]).format(_rs, subset=["Valor (R$)"])
+    st.dataframe(tela.style.format(_n, subset=["Quantidade", "Reservada", "m² livre", "CMC"])
+                 .format(_rs, subset=["Valor (R$)", "Valor livre (R$)"])
                  .format(lambda v: _n(v, "#,##0.000"), subset=["Largura", "Fibra"])
                  .format(lambda v: _n(v, "#,##0"), subset=["Dias sem mov."]),
                  hide_index=True, width="stretch", height=520)

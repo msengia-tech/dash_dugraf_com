@@ -21,7 +21,17 @@ def faixa(dias: pd.Series) -> pd.Series:
 
 
 def preparar(fotos: pd.DataFrame, politica: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Separa o reservado (já separado para um pedido, não está parado) do livre. Daqui em diante
+    `qtde`, `m2` e `valor` são só o livre, que entra nas faixas de idade e no slow moving;
+    o reservado fica em `qtde_reservada` / `valor_reservado` e soma no custo total."""
     df = fotos.copy()
+    for c in ("qtde_reservada", "valor_reservado"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0) if c in df else 0.0
+    df["qtde_total"], df["valor_total"] = df["qtde"], df["valor"]
+    livre = (df["qtde"] - df["qtde_reservada"]).clip(lower=0)
+    df["m2"] = df["m2"] * (livre / df["qtde"]).where(df["qtde"] > 0, 0.0)
+    df["qtde"] = livre
+    df["valor"] = (df["valor"] - df["valor_reservado"]).clip(lower=0)
     df["faixa"] = pd.Categorical(faixa(df["dias_sem_mov"]), categories=FAIXAS, ordered=True)
     if politica is not None and len(politica):
         df = df.merge(politica[["cod_produto", "politica", "clientes_pedido"]], on="cod_produto", how="left")
@@ -52,10 +62,10 @@ def classificar_politica(cliente_produto: pd.DataFrame | None, ano_desde: int, m
 
 # ---------------------------------------------------------------- visão global
 def por_faixa(foto: pd.DataFrame) -> pd.DataFrame:
-    """Valor (R$ a CMC) por faixa, com a participação."""
+    """Valor livre (R$ a CMC) por faixa, com a participação no custo total (livre + reservado)."""
     v = foto.groupby("faixa", observed=False)["valor"].sum().reindex(FAIXAS, fill_value=0.0)
     out = v.rename("valor").reset_index()
-    total = out["valor"].sum()
+    total = out["valor"].sum() + foto["valor_reservado"].sum()
     out["pct"] = out["valor"] / total if total else 0.0
     return out
 
@@ -64,15 +74,17 @@ def por_origem(foto: pd.DataFrame) -> pd.DataFrame:
     """Origem do produto (BLANQUETA COMPRADA, CHAPA PRODUZIDA...) x faixa, ordenada pelo total."""
     t = foto.pivot_table(index="origem", columns="faixa", values="valor", aggfunc="sum", observed=False,
                          fill_value=0.0).reindex(columns=FAIXAS, fill_value=0.0)
+    t["Reservado"] = foto.groupby("origem")["valor_reservado"].sum().reindex(t.index, fill_value=0.0)
     t["Total"] = t.sum(axis=1)
     return t.sort_values("Total", ascending=False)
 
 
 def evolucao_faixas(df: pd.DataFrame) -> pd.DataFrame:
-    """Uma linha por foto: valor de cada faixa, total e % acima de 90 dias."""
+    """Uma linha por foto: valor livre de cada faixa, reservado, total e % acima de 90 dias (sobre o total)."""
     t = df.pivot_table(index="data_foto", columns="faixa", values="valor", aggfunc="sum", observed=False,
                        fill_value=0.0).reindex(columns=FAIXAS, fill_value=0.0)
-    t["Total"] = t.sum(axis=1)
+    t["Reservado"] = df.groupby("data_foto")["valor_reservado"].sum().reindex(t.index, fill_value=0.0)
+    t["Total"] = t[FAIXAS].sum(axis=1) + t["Reservado"]
     t["% crítico"] = (t[CRITICA] / t["Total"]).where(t["Total"] > 0)
     return t.sort_index()
 
@@ -80,7 +92,7 @@ def evolucao_faixas(df: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------- slow moving por SKU
 def slow_por_sku(foto: pd.DataFrame, dias_min: int) -> pd.DataFrame:
     """SKUs com lotes parados há mais de `dias_min` dias: média de dias, m², quantidade e valor."""
-    s = foto[foto["dias_sem_mov"].fillna(10 ** 6) > dias_min]
+    s = foto[(foto["dias_sem_mov"].fillna(10 ** 6) > dias_min) & (foto["qtde"] > 0)]
     if s.empty:
         return pd.DataFrame(columns=["cod_produto", "produto", "origem", "tipo", "politica", "clientes_pedido",
                                      "unidade", "lotes", "qtde", "m2", "dias_medio", "valor", "ultima_mov"])

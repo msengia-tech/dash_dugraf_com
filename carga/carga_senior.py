@@ -531,8 +531,28 @@ def transformar_estoque(df: pd.DataFrame) -> pd.DataFrame:
 COLUNAS_ESTOQUE_FOTO = [
     "data_foto", "deposito", "cod_produto", "produto", "cod_origem", "origem", "familia", "tipo",
     "nacional_importado", "unidade", "lote", "largura", "comprimento", "qtde", "m2", "cmc", "valor",
-    "ultima_entrada", "ultima_saida", "dias_sem_mov",
+    "ultima_entrada", "ultima_saida", "dias_sem_mov", "qtde_reservada", "valor_reservado",
 ]
+
+
+def _reserva_por_lote(df: pd.DataFrame) -> pd.Series:
+    """Quantidade reservada (pedido já separado) de cada lote. Usa a reserva do próprio lote quando o
+    E210DLS tem; senão distribui a reserva do produto no depósito (E210EST) pelos lotes mais antigos
+    primeiro, como numa separação FIFO."""
+    qtd = pd.to_numeric(df["qtdest"], errors="coerce").fillna(0.0)
+    if "qtdres" in df.columns and pd.to_numeric(df["qtdres"], errors="coerce").fillna(0).sum() > 0:
+        return pd.concat([pd.to_numeric(df["qtdres"], errors="coerce").fillna(0.0), qtd], axis=1).min(axis=1)
+    res_dep = pd.to_numeric(df.get("qtd_res_deposito"), errors="coerce") if "qtd_res_deposito" in df else None
+    if res_dep is None or res_dep.fillna(0).sum() <= 0:
+        return pd.Series(0.0, index=df.index)
+    aux = pd.DataFrame({"qtd": qtd, "res": res_dep.fillna(0.0), "ent": pd.to_datetime(df.get("ultima_entrada"),
+                                                                                         errors="coerce")})
+    aux["k"] = (df["codpro"].astype(str) + "|" + df.get("codder", pd.Series("", index=df.index)).astype(str)
+                + "|" + df["coddep"].astype(str))
+    aux = aux.sort_values(["k", "ent"], na_position="first")
+    antes = aux.groupby("k")["qtd"].cumsum() - aux["qtd"]  # quanto os lotes mais antigos já cobrem
+    aux["reservada"] = (aux["res"] - antes).clip(lower=0).combine(aux["qtd"], min)
+    return aux["reservada"].reindex(df.index).fillna(0.0)
 
 
 def transformar_estoque_lote(df: pd.DataFrame, data_foto: dt.date) -> pd.DataFrame:
@@ -550,6 +570,7 @@ def transformar_estoque_lote(df: pd.DataFrame, data_foto: dt.date) -> pd.DataFra
     df["deposito"] = _col("coddep").fillna("").astype(str).str.strip()
     df["lote"] = _col("codlot").fillna("").astype(str).str.strip()
     df["qtde"] = pd.to_numeric(_col("qtdest"), errors="coerce").fillna(0.0)
+    df["qtde_reservada"] = _reserva_por_lote(df.assign(qtdest=df["qtde"]))
     df["cmc"] = pd.to_numeric(_col("cmc"), errors="coerce")
     for c in ("ultima_entrada", "ultima_saida"):
         df[c] = pd.to_datetime(_col(c), errors="coerce")
@@ -571,11 +592,12 @@ def transformar_estoque_lote(df: pd.DataFrame, data_foto: dt.date) -> pd.DataFra
         produto=("produto", "first"), cod_origem=("cod_origem", "first"), origem=("origem", "first"),
         familia=("familia", "first"), tipo=("tipo", "first"), nacional_importado=("nacional_importado", "first"),
         unidade=("unidade", "first"), largura=("largura", "first"), comprimento=("comprimento", "first"),
-        qtde=("qtde", "sum"), cmc=("cmc", "max"), ultima_entrada=("ultima_entrada", "max"),
+        qtde=("qtde", "sum"), qtde_reservada=("qtde_reservada", "sum"), cmc=("cmc", "max"), ultima_entrada=("ultima_entrada", "max"),
         ultima_saida=("ultima_saida", "max"),
     )
     agg = agg[agg["qtde"] > 0]
     agg["valor"] = (agg["qtde"] * agg["cmc"].fillna(0.0)).round(2)
+    agg["valor_reservado"] = (agg["qtde_reservada"] * agg["cmc"].fillna(0.0)).round(2)
     # m² como na planilha: M2 é a própria quantidade; FL/PC/UN com largura e fibra = larg x fibra x qtde
     area = agg["largura"] * agg["comprimento"]
     agg["m2"] = None
@@ -676,6 +698,8 @@ CREATE TABLE IF NOT EXISTS fato_estoque_foto (
     ultima_entrada date, ultima_saida date, dias_sem_mov integer, fonte text DEFAULT 'SENIOR',
     carregado_em timestamptz DEFAULT now()
 );
+ALTER TABLE fato_estoque_foto ADD COLUMN IF NOT EXISTS qtde_reservada numeric;
+ALTER TABLE fato_estoque_foto ADD COLUMN IF NOT EXISTS valor_reservado numeric;
 CREATE INDEX IF NOT EXISTS ix_fato_estoque_foto_data ON fato_estoque_foto (data_foto);
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN

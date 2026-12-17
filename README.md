@@ -65,6 +65,9 @@ depósito x produto x lote a cada carga (todos os depósitos e origens), com o c
 e as datas da última entrada e saída do lote (`E210MVP`). Depois de 60 dias fica só a última foto de cada semana.
 Cálculos em `transforms/gestao_estoque.py`.
 
+- **Reservado**: o que já está separado para pedidos (QtdRes do lote ou, se o lote não tiver, a reserva do
+  produto no depósito distribuída pelos lotes mais antigos) não conta como parado: fica fora das faixas e do slow
+  moving, mas soma no custo total.
 - **Idade do estoque**: valor (quantidade x CMC) por faixa de dias sem movimentação (até 30, 31 a 60, 61 a 90 e
   acima de 90), por origem do produto e a evolução entre as fotos, com o % acima de 90 dias contra a meta (padrão 20%).
 - **Diagnóstico**: textos gerados a partir das duas últimas fotos (na planilha eram escritos à mão).

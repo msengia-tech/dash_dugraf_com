@@ -371,6 +371,8 @@ def _ler_estoque_fotos(modo: str, n_fotos: int) -> pd.DataFrame:
         df[c] = pd.to_datetime(df[c], errors="coerce")
     for c in ("largura", "comprimento", "qtde", "m2", "cmc", "valor", "dias_sem_mov"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
+    for c in ("qtde_reservada", "valor_reservado"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0) if c in df else 0.0
     df["cod_produto"] = df["cod_produto"].astype(str).str.strip()
     for c in ("deposito", "produto", "origem", "familia", "tipo", "nacional_importado", "unidade", "lote"):
         df[c] = df[c].fillna("NÃO INFORMADO").astype(str).str.strip()
