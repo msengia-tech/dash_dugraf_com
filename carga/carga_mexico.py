@@ -24,6 +24,7 @@ import datetime as dt
 import os
 import re
 import sys
+import unicodedata
 import warnings
 from pathlib import Path
 
@@ -312,8 +313,40 @@ def unificar_clientes(hist: pd.DataFrame, nomes_jet: set[str]) -> pd.DataFrame:
     return hist
 
 
+def _sem_acento(texto) -> str:
+    t = unicodedata.normalize("NFKD", str(texto).upper().strip())
+    return re.sub(r"\s+", " ", "".join(c for c in t if not unicodedata.combining(c)))
+
+
+def padrao_jetaccess(serie: pd.Series, nomes_jet: set[str]) -> pd.Series:
+    """Mesma grafia do JetAccess (o sistema atual) para nomes que só diferem em acento ou espaço
+    ("ANGELES ESQUIVEL" -> "ANGELES ESQUÍVEL"). Sem esse nome no JetAccess, usa a grafia com acento
+    mais comum do próprio histórico, para o mesmo nome não aparecer de dois jeitos."""
+    chave = serie.map(_sem_acento)
+    ref = {}
+    for nome, k in zip(serie, chave):  # do histórico: prefere a grafia com acento
+        if pd.notna(nome) and (k not in ref or (ref[k] == k and nome != k)):
+            ref[k] = nome
+    for nome in nomes_jet:  # o JetAccess manda
+        if nome:
+            ref[_sem_acento(nome)] = str(nome).strip().upper()
+    novo = chave.map(ref).where(serie.notna(), serie)
+    trocas = sorted({(a, b) for a, b in zip(serie, novo) if pd.notna(a) and a != b})
+    if trocas:
+        log.info("México: grafia do JetAccess no histórico: %s", "; ".join(f"{a} -> {b}" for a, b in trocas))
+    return novo
+
+
 def clientes_jet_no_banco() -> set[str]:
     """Nomes de cliente de todos os relatórios do JetAccess já gravados (não só o desta carga)."""
+    return _nomes_jet_no_banco("cliente")
+
+
+def vendedores_jet_no_banco() -> set[str]:
+    return _nomes_jet_no_banco("representante")
+
+
+def _nomes_jet_no_banco(coluna: str) -> set[str]:
     try:
         from sqlalchemy import create_engine, text
         url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -321,10 +354,10 @@ def clientes_jet_no_banco() -> set[str]:
             if url.startswith(prefixo):
                 url = "postgresql+psycopg2://" + url[len(prefixo):]
         with create_engine(url, pool_pre_ping=True).connect() as conn:
-            linhas = conn.execute(text("SELECT DISTINCT cliente FROM fato_vendas WHERE sistema_fonte = 'JETACCESS'"))
+            linhas = conn.execute(text(f"SELECT DISTINCT {coluna} FROM fato_vendas WHERE sistema_fonte = 'JETACCESS'"))
             return {r[0] for r in linhas if r[0]}
     except Exception as e:  # sem banco (ou no --teste sem PAINEL_URL): usa só o relatório desta carga
-        log.info("México: não li os clientes do JetAccess no banco (%s); uso só os do relatório",
+        log.info("México: não li os nomes do JetAccess no banco (%s); uso só os do relatório",
                  str(e).splitlines()[0][:120])
         return set()
 
@@ -488,7 +521,12 @@ def main() -> int:
         hist = transformar_mxapp(h_bruto, catalogo, depara, ptax) if h_bruto is not None else None
         jet = transformar(df, catalogo, ptax, peso)
         if hist is not None:
-            hist = unificar_clientes(hist, set(jet["cliente"]) | clientes_jet_no_banco())
+            clientes_jet = set(jet["cliente"]) | clientes_jet_no_banco()
+            hist = hist.assign(
+                cliente=padrao_jetaccess(hist["cliente"], clientes_jet),
+                representante=padrao_jetaccess(hist["representante"],
+                                               set(jet["representante"]) | vendedores_jet_no_banco()))
+            hist = unificar_clientes(hist, clientes_jet)
         fato = segmento_por_cliente(jet, hist)
         tudo = pd.concat([x for x in (hist, fato) if x is not None])
         resumo = tudo.assign(mes=pd.to_datetime(tudo["emissao"]).dt.strftime("%Y-%m")).groupby("mes").agg(
