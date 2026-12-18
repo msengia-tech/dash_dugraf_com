@@ -120,6 +120,10 @@ O aviso amarelo de "dados fictícios" some e o painel passa a mostrar os número
 
 Para conferir sem gravar: `venv\Scripts\python carga_mexico.py --teste`
 
+**Só o México (sem o Senior do Brasil):** dê duplo clique em `rodar_mexico.bat`. Ele não tenta acessar o
+Senior, então serve quando o servidor da matriz estiver desligado (ex.: férias coletivas) e não espera as
+3 tentativas de 10 minutos do `rodar_carga.bat`. Para conferir sem gravar: `rodar_mexico.bat --teste`.
+
 ---
 
 ## Analítico de Carteira (cadastro de clientes), a partir de dez/2026
