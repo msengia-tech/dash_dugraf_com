@@ -78,7 +78,7 @@ def filtros_sidebar(df: pd.DataFrame, origens_permitidas: list[str], df_ped: pd.
         ("pais_cliente", "País do cliente"),
         ("filial", "Filial"),
         ("segmento", "Segmento"),
-        ("representante", "Representante"),
+        ("vendedor_atual", "Vendedor (atual do cliente)"),
         ("familia", "Família"),
         ("tipo", "Tipo"),
         ("produto", "Produto"),

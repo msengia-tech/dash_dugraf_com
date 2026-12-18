@@ -24,6 +24,7 @@ import datetime as dt
 import os
 import re
 import sys
+import unicodedata
 import warnings
 from pathlib import Path
 
@@ -312,8 +313,40 @@ def unificar_clientes(hist: pd.DataFrame, nomes_jet: set[str]) -> pd.DataFrame:
     return hist
 
 
+def _sem_acento(texto) -> str:
+    t = unicodedata.normalize("NFKD", str(texto).upper().strip())
+    return re.sub(r"\s+", " ", "".join(c for c in t if not unicodedata.combining(c)))
+
+
+def padrao_jetaccess(serie: pd.Series, nomes_jet: set[str]) -> pd.Series:
+    """Mesma grafia do JetAccess (o sistema atual) para nomes que só diferem em acento ou espaço
+    ("ANGELES ESQUIVEL" -> "ANGELES ESQUÍVEL"). Sem esse nome no JetAccess, usa a grafia com acento
+    mais comum do próprio histórico, para o mesmo nome não aparecer de dois jeitos."""
+    chave = serie.map(_sem_acento)
+    ref = {}
+    for nome, k in zip(serie, chave):  # do histórico: prefere a grafia com acento
+        if pd.notna(nome) and (k not in ref or (ref[k] == k and nome != k)):
+            ref[k] = nome
+    for nome in nomes_jet:  # o JetAccess manda
+        if nome:
+            ref[_sem_acento(nome)] = str(nome).strip().upper()
+    novo = chave.map(ref).where(serie.notna(), serie)
+    trocas = sorted({(a, b) for a, b in zip(serie, novo) if pd.notna(a) and a != b})
+    if trocas:
+        log.info("México: grafia do JetAccess no histórico: %s", "; ".join(f"{a} -> {b}" for a, b in trocas))
+    return novo
+
+
 def clientes_jet_no_banco() -> set[str]:
     """Nomes de cliente de todos os relatórios do JetAccess já gravados (não só o desta carga)."""
+    return _nomes_jet_no_banco("cliente")
+
+
+def vendedores_jet_no_banco() -> set[str]:
+    return _nomes_jet_no_banco("representante")
+
+
+def _nomes_jet_no_banco(coluna: str) -> set[str]:
     try:
         from sqlalchemy import create_engine, text
         url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -321,12 +354,110 @@ def clientes_jet_no_banco() -> set[str]:
             if url.startswith(prefixo):
                 url = "postgresql+psycopg2://" + url[len(prefixo):]
         with create_engine(url, pool_pre_ping=True).connect() as conn:
-            linhas = conn.execute(text("SELECT DISTINCT cliente FROM fato_vendas WHERE sistema_fonte = 'JETACCESS'"))
+            linhas = conn.execute(text(f"SELECT DISTINCT {coluna} FROM fato_vendas WHERE sistema_fonte = 'JETACCESS'"))
             return {r[0] for r in linhas if r[0]}
     except Exception as e:  # sem banco (ou no --teste sem PAINEL_URL): usa só o relatório desta carga
-        log.info("México: não li os clientes do JetAccess no banco (%s); uso só os do relatório",
+        log.info("México: não li os nomes do JetAccess no banco (%s); uso só os do relatório",
                  str(e).splitlines()[0][:120])
         return set()
+
+
+RFC_GENERICOS = ("XEXX", "XAXX")  # RFC genérico de cliente estrangeiro / público em geral: não identifica
+
+
+def ler_cadastro_clientes() -> pd.DataFrame | None:
+    """Cadastro de clientes do JetAccess (rpt_clients_report.xlsx, o mais novo da pasta mexico):
+    Cliente (nome curto, o mesmo das notas), Compañía (razão social), Vendedor (o atual) e RFC."""
+    achados = [p for p in _pasta().glob("*clients_report*") if p.suffix.lower() in (".xls", ".xlsx")]
+    if not achados:
+        return None
+    arq = max(achados, key=lambda a: a.stat().st_mtime)
+    c = pd.read_excel(arq, dtype=str)
+    col = {str(k).strip().lower(): k for k in c.columns}
+    falta = [k for k in ("cliente", "vendedor", "rfc") if k not in col]
+    if falta:
+        log.warning("México: %s sem as colunas %s; cadastro de clientes ignorado", arq.name, ", ".join(falta))
+        return None
+    t = pd.DataFrame({
+        "cliente": c[col["cliente"]], "vendedor": c[col["vendedor"]], "rfc": c[col["rfc"]],
+        "razao_social": c[col["compañía"]] if "compañía" in col else None,
+    })
+    for k in t.columns:
+        t[k] = t[k].astype("string").str.strip().str.upper().replace("", pd.NA)
+    sem = t["vendedor"].isna() | t["vendedor"].str.contains("ACTUALIZAR", na=False)
+    if sem.any():
+        log.info("México: clientes sem vendedor no cadastro (fica o da última nota): %s",
+                 ", ".join(t.loc[sem, "cliente"].dropna()))
+    t.loc[sem, "vendedor"] = pd.NA
+    t = t.dropna(subset=["cliente"]).drop_duplicates("cliente", keep="last")
+    log.info("México: %s clientes no cadastro %s", len(t), arq.name)
+    return t
+
+
+def nomes_por_rfc(h: pd.DataFrame, cadastro: pd.DataFrame | None) -> pd.DataFrame:
+    """Histórico do MxApp com o nome do cliente do JetAccess, pelo RFC (mais seguro que comparar nomes:
+    "EMPRESA XYZ SA DE CV" no MxApp -> "XYZ" no JetAccess). RFC genérico ou repetido no cadastro não serve."""
+    if h is None or cadastro is None or "rfc_cli" not in h:
+        return h
+    cad = cadastro.dropna(subset=["rfc"])
+    cad = cad[~cad["rfc"].str.startswith(RFC_GENERICOS)].drop_duplicates("rfc", keep=False)
+    mapa = cad.set_index("rfc")["cliente"]
+    rfc = h["rfc_cli"].astype("string").str.strip().str.upper()
+    novo = rfc.map(mapa)
+    h = h.copy()
+    antes = h["nom_cli"].astype("string").str.strip().str.upper()
+    trocas = sorted({(a, b) for a, b in zip(antes.fillna("(sem nome)"), novo) if pd.notna(b) and a != b})
+    if trocas:
+        log.info("México: %s clientes do MxApp com o nome do JetAccess pelo RFC: %s", len(trocas),
+                 "; ".join(f"{a} -> {b}" for a, b in trocas))
+    h["nom_cli"] = novo.astype("object").fillna(h["nom_cli"])
+    return h
+
+
+def ler_vendedores_clientes(cadastro: pd.DataFrame | None = None,
+                            vendedores_jet: set[str] | None = None) -> pd.DataFrame | None:
+    """Vendedor ATUAL de cada cliente do México: o do cadastro de clientes do JetAccess
+    (rpt_clients_report.xlsx) e, mandando mais que ele, vendedores_clientes_mx*.csv ou .xlsx (cliente na
+    1ª coluna, vendedor na 2ª). Sem nenhum dos dois, o painel usa o vendedor da nota mais recente."""
+    partes = []
+    if cadastro is not None:
+        partes.append(cadastro.dropna(subset=["vendedor"]))
+    achados = sorted(_pasta().glob("vendedores_clientes_mx*.csv")) + sorted(_pasta().glob("vendedores_clientes_mx*.xlsx"))
+    if achados:
+        arq = max(achados, key=lambda a: a.stat().st_mtime)
+        t = (pd.read_excel(arq, dtype=str) if arq.suffix.lower() == ".xlsx"
+             else pd.read_csv(arq, dtype=str, sep=None, engine="python", encoding="utf-8-sig"))
+        t = t.iloc[:, :2].set_axis(["cliente", "vendedor"], axis=1).dropna()
+        for c in ("cliente", "vendedor"):
+            t[c] = t[c].astype(str).str.strip().str.upper()
+        t = t[t["cliente"].ne("") & t["vendedor"].ne("")]
+        log.info("México: %s clientes com vendedor em %s (manda mais que o cadastro)", len(t), arq.name)
+        partes.append(t)
+    if not partes:
+        return None
+    t = pd.concat(partes, ignore_index=True)
+    for c in ("rfc", "razao_social"):
+        if c not in t:
+            t[c] = pd.NA
+    t = t.groupby("cliente", as_index=False).agg(  # a tabela manual (última) manda no vendedor
+        vendedor=("vendedor", "last"), rfc=("rfc", "first"), razao_social=("razao_social", "first"))
+    t["vendedor"] = padrao_jetaccess(t["vendedor"].astype("object"), vendedores_jet or set())
+    log.info("México: %s clientes com vendedor atual", len(t))
+    return t[["cliente", "vendedor", "rfc", "razao_social"]]
+
+
+CRIAR_CLIENTES_MX = """
+CREATE TABLE IF NOT EXISTS dim_cliente_mx (
+    cliente text PRIMARY KEY, vendedor text, carregado_em timestamptz DEFAULT now()
+);
+ALTER TABLE dim_cliente_mx ADD COLUMN IF NOT EXISTS rfc text;
+ALTER TABLE dim_cliente_mx ADD COLUMN IF NOT EXISTS razao_social text;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    GRANT SELECT ON dim_cliente_mx TO painel_leitura;
+  END IF;
+END $$;
+"""
 
 
 def segmento_por_cliente(jet: pd.DataFrame, hist: pd.DataFrame | None) -> pd.DataFrame:
@@ -427,7 +558,8 @@ END $$;
 
 
 def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, peso: pd.DataFrame, desde: dt.date, hasta: dt.date,
-           inicio: dt.datetime, produtos: pd.DataFrame | None = None) -> None:
+           inicio: dt.datetime, produtos: pd.DataFrame | None = None,
+           vendedores: pd.DataFrame | None = None) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -453,6 +585,10 @@ def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, peso: pd.DataFrame, de
             conn.execute(text("DELETE FROM dim_produto_mx"))
             produtos.to_sql("dim_produto_mx", conn, if_exists="append", index=False, method="multi", chunksize=2000)
         conn.execute(text(MONTAR_SAIDAS_MX))
+        if vendedores is not None and len(vendedores):  # vendedor atual de cada cliente: troca inteira
+            conn.execute(text(CRIAR_CLIENTES_MX))
+            conn.execute(text("DELETE FROM dim_cliente_mx"))
+            vendedores.to_sql("dim_cliente_mx", conn, if_exists="append", index=False, method="multi")
         conn.execute(
             text("INSERT INTO log_carga (fonte, data_ini, linhas, inicio) VALUES ('JETACCESS', :d, :n, :i)"),
             {"d": desde, "n": len(fato), "i": inicio},
@@ -478,6 +614,8 @@ def main() -> int:
         desde = desde or fechas.min().date()
         hasta = hasta or fechas.max().date()
         h_bruto = ler_historico_mxapp()
+        cadastro = ler_cadastro_clientes()
+        h_bruto = nomes_por_rfc(h_bruto, cadastro)
         ini_ptax = desde
         if h_bruto is not None:
             ini_ptax = min(desde, pd.to_datetime(h_bruto["data_fatura"], dayfirst=True).min().date())
@@ -487,8 +625,15 @@ def main() -> int:
         depara = pd.read_csv(depara_arq[-1], dtype=str) if depara_arq else None
         hist = transformar_mxapp(h_bruto, catalogo, depara, ptax) if h_bruto is not None else None
         jet = transformar(df, catalogo, ptax, peso)
+        vendedores_jet = set(jet["representante"]) | vendedores_jet_no_banco()
         if hist is not None:
-            hist = unificar_clientes(hist, set(jet["cliente"]) | clientes_jet_no_banco())
+            clientes_jet = set(jet["cliente"]) | clientes_jet_no_banco()
+            if cadastro is not None:
+                clientes_jet |= set(cadastro["cliente"].dropna())
+            hist = hist.assign(
+                cliente=padrao_jetaccess(hist["cliente"], clientes_jet),
+                representante=padrao_jetaccess(hist["representante"], vendedores_jet))
+            hist = unificar_clientes(hist, clientes_jet)
         fato = segmento_por_cliente(jet, hist)
         tudo = pd.concat([x for x in (hist, fato) if x is not None])
         resumo = tudo.assign(mes=pd.to_datetime(tudo["emissao"]).dt.strftime("%Y-%m")).groupby("mes").agg(
@@ -497,12 +642,15 @@ def main() -> int:
         produtos = cadastro_produtos_mx(catalogo, tudo)
         com_m2 = (produtos["largura"].notna() & produtos["comprimento"].notna()) | produtos["m2_un"].notna()
         log.info("México: %s SKUs no cadastro do Analítico de SKU (%s com m²)", len(produtos), int(com_m2.sum()))
+        vendedores = ler_vendedores_clientes(cadastro, vendedores_jet)
         if a.teste:
+            if vendedores is not None:
+                vendedores.to_csv(PASTA / "teste_vendedores_mx.csv", index=False, sep=";", encoding="utf-8-sig")
             saida = PASTA / "teste_mexico.csv"
             tudo.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
             log.info("TESTE: %s itens salvos em %s (nada foi gravado no banco)", len(tudo), saida)
         else:
-            gravar(fato, hist, peso, desde, hasta, inicio, produtos)
+            gravar(fato, hist, peso, desde, hasta, inicio, produtos, vendedores)
         return 0
     except SystemExit as e:
         log.error(str(e))

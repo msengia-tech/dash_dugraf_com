@@ -210,3 +210,23 @@ do JetAccess quando só um nome do JetAccess cabe nele, e escreve no `carga.log`
   códigos em `mexico_sem_de_para.csv`: complete o `de_para_mxapp_jetaccess.csv` com eles.
 
 Basta copiar a `carga_mexico.py` nova para `C:\dugraf_carga` e rodar a carga do México.
+
+---
+
+## México: cadastro de clientes (vendedor atual e RFC)
+
+Nas análises de negócio, a venda aparece para o vendedor ATUAL do cliente (no histórico continua quem vendeu).
+
+1. Exporte do JetAccess o relatório de clientes e salve na pasta `mexico` (o nome tem que conter
+   `clients_report`, ex.: `rpt_clients_report.xlsx`). A carga usa as colunas **Cliente**, **Compañía**,
+   **Vendedor** e **RFC**.
+2. Rode a carga do México. Ela:
+   - grava o vendedor de cada cliente em `dim_cliente_mx` (cliente sem vendedor, ou com "actualizar vendedor",
+     fica com o vendedor da nota mais recente);
+   - troca o nome dos clientes do histórico do MxApp pelo nome do JetAccess **pelo RFC** (razão social no
+     MxApp, nome curto no JetAccess). RFC genérico de estrangeiro (`XEXX...`/`XAXX...`) não serve: esses ficam
+     pela comparação de nomes.
+3. Para corrigir um vendedor sem mexer no JetAccess: `vendedores_clientes_mx.csv` (ou `.xlsx`) na pasta
+   `mexico`, com **cliente** e **vendedor**; ele manda mais que o relatório.
+
+Sem nenhum dos dois arquivos, o vendedor atual é o da nota mais recente do cliente.

@@ -11,6 +11,7 @@ from .db import get_engine, tem_segredo
 from .demo import (gerar_cliente_produto_demo, gerar_clientes_demo, gerar_estoque_demo, gerar_estoque_fotos_demo,
                    gerar_pedidos_demo, gerar_produtos_demo, gerar_saidas_sku_demo, gerar_vendas_demo)
 from .padronizacao import padronizar
+from .vendedor_atual import incluir_vendedor_atual, vendedor_atual_pedidos
 
 QUERIES = Path(__file__).resolve().parent.parent / "queries"
 QUERY_VENDAS = QUERIES / "vendas.sql"
@@ -63,8 +64,12 @@ def _ler_vendas_brutas(modo: str) -> pd.DataFrame:
         df = gerar_vendas_demo()
     else:
         query = QUERY_VENDAS.read_text(encoding="utf-8")
-        with get_engine().connect() as conn:
-            df = pd.read_sql_query(text(query), conn)
+        try:
+            with get_engine().connect() as conn:
+                df = pd.read_sql_query(text(query), conn)
+        except Exception:  # visão antiga, sem cod_cliente: o vendedor atual sai pelo nome do cliente
+            with get_engine().connect() as conn:
+                df = pd.read_sql_query(text(query.replace(", v.cod_cliente", "")), conn)
     df["emissao"] = pd.to_datetime(df["emissao"])
     return df
 
@@ -72,7 +77,31 @@ def _ler_vendas_brutas(modo: str) -> pd.DataFrame:
 def carregar_vendas() -> pd.DataFrame:
     # A padronização fica FORA do cache: se as regras mudarem no código,
     # valem na hora, sem esperar o cache de 1 hora expirar.
-    return padronizar(_ler_vendas_brutas(_modo()))
+    # vendedor_atual = vendedor de hoje do cliente (análises de negócio); representante = quem
+    # fez a venda (histórico). Veja data/vendedor_atual.py.
+    clientes_br, _ = carregar_clientes()
+    return incluir_vendedor_atual(padronizar(_ler_vendas_brutas(_modo())), clientes_br, carregar_clientes_mx())
+
+
+def com_vendedor_atual(pedidos: pd.DataFrame | None, vendas: pd.DataFrame) -> pd.DataFrame | None:
+    """Pedidos em aberto com o vendedor atual do cliente (o mesmo das vendas)."""
+    return None if pedidos is None else vendedor_atual_pedidos(pedidos, vendas)
+
+
+@st.cache_data(ttl=6 * 3600, max_entries=3)
+def _ler_clientes_mx(modo: str) -> pd.DataFrame | None:
+    if modo == "demo":
+        return None
+    with get_engine().connect() as conn:
+        return pd.read_sql_query(text("SELECT cliente, vendedor FROM dim_cliente_mx"), conn)
+
+
+def carregar_clientes_mx() -> pd.DataFrame | None:
+    """Vendedor atual de cada cliente do México (tabela do Martinho). None enquanto não existir."""
+    try:
+        return _ler_clientes_mx(_modo())
+    except Exception:
+        return None
 
 
 @st.cache_data(ttl=6 * 3600, max_entries=3)
