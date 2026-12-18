@@ -195,3 +195,18 @@ ao código do JetAccess pelo de-para, + todos os relatórios do JetAccess já gr
 
 Sem estoque do México no banco, a aba mostra só as saídas (sem farol e sem compra por bobina).
 Modelo e Bobina Ideal ficam em branco: não existem no JetAccess.
+
+---
+
+## México: histórico (MxApp) e atual (JetAccess) juntos, a partir de 18/12/2026
+
+O mesmo cliente tem nomes diferentes nos dois sistemas (razão social no MxApp, nome curto no JetAccess), e
+isso separava o histórico do atual no Analítico de SKU. A `carga_mexico.py` agora troca o nome do MxApp pelo
+do JetAccess quando só um nome do JetAccess cabe nele, e escreve no `carga.log` cada troca que fez.
+
+- Se alguma troca estiver errada, ou faltar alguma, crie `de_para_clientes_mx.csv` na pasta `mexico`, com duas
+  colunas: nome no MxApp; nome no JetAccess. Ele manda mais que a regra automática.
+- Códigos do MxApp sem de-para para o JetAccess ficam num SKU separado (MXAPP-...). A carga lista esses
+  códigos em `mexico_sem_de_para.csv`: complete o `de_para_mxapp_jetaccess.csv` com eles.
+
+Basta copiar a `carga_mexico.py` nova para `C:\dugraf_carga` e rodar a carga do México.

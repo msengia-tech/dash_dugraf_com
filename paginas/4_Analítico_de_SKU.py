@@ -61,6 +61,13 @@ def _n(v, fmt: str = NUM) -> str:
     return " " if v is None or pd.isna(v) else fmt_num(v, fmt=fmt)
 
 
+def _clientes_no_periodo(codigos) -> int:
+    """Clientes distintos que compraram algum destes SKUs no período escolhido."""
+    s = saidas[saidas["cod_produto"].isin(set(codigos))]
+    mes = pd.PeriodIndex.from_fields(year=s["ano"].astype(int), month=s["mes"].astype(int), freq="M")
+    return int(s.loc[(mes >= ini) & (mes <= fim), "cod_cliente"].nunique())
+
+
 def _data(d) -> str:
     return f"{d:%d/%m/%Y}" if d is not None and pd.notna(d) else ""
 
@@ -77,6 +84,14 @@ ini, fim = st.sidebar.select_slider(
          "(o mês corrente ainda está pela metade e puxaria a média para baixo).")
 n_meses = len(pd.period_range(ini, fim, freq="M"))
 st.sidebar.caption(f"{n_meses} {'mês' if n_meses == 1 else 'meses'}: média mensal = total do período ÷ {n_meses}.")
+comp_ini, comp_fim = st.sidebar.select_slider(
+    "Período comparativo (mês)", options=meses, value=(max(meses[0], fim_padrao - 2), fim_padrao),
+    format_func=rotulo_mes,
+    help="Segunda média de saída, para comparar com a do período (ex.: os últimos 3 meses, ou os mesmos "
+         "meses do ano passado). Pode ficar dentro ou fora do período acima.")
+n_comp = len(pd.period_range(comp_ini, comp_fim, freq="M"))
+txt_comp = (rotulo_mes(comp_ini) if comp_ini == comp_fim else f"{rotulo_mes(comp_ini)} a {rotulo_mes(comp_fim)}")
+st.sidebar.caption(f"Média comparativa = total de {txt_comp} ÷ {n_comp}.")
 
 st.sidebar.header("Filtros")
 escolhas: dict[str, list[str]] = {}
@@ -109,17 +124,19 @@ else:
         meses_compra = st.number_input("Cada compra cobre (meses)", 0.5, 24.0, 3.0, 0.5,
                                        help="Quantos meses de saída a compra sugerida deve cobrir depois de chegar.")
         excesso = st.number_input("Excesso acima de (meses de estoque)", 1.0, 60.0, 6.0, 0.5)
-        media = st.radio("Média usada no farol", ["maior", "periodo", "3m"], index=0,
-                         format_func={"maior": "A maior: período ou últimos 3 meses",
-                                      "periodo": "Média do período", "3m": "Média dos últimos 3 meses"}.get,
-                         help="'A maior' é a mais conservadora: se o SKU acelerou nos últimos 3 meses, o farol já considera.")
+        media = st.radio("Média usada no farol", ["maior", "periodo", "comparativo"], index=0,
+                         format_func={"maior": "A maior: período ou comparativo",
+                                      "periodo": "Média do período",
+                                      "comparativo": "Média do período comparativo"}.get,
+                         help="'A maior' é a mais conservadora: se o SKU acelerou no período comparativo, "
+                              "o farol já considera.")
     par = ParametrosFarol(prazo=prazo, seguranca=seguranca, meses_compra=meses_compra, excesso=excesso, media=media)
 
 estoque_em = pd.to_datetime(estoque["carregado_em"]).max() if len(estoque) else None
 if estoque_em is not None and pd.notna(estoque_em) and estoque_em.tzinfo is not None:
     estoque_em = estoque_em.tz_convert("America/Sao_Paulo")
 
-farol = farol_por_sku(saidas, prod, estoque, abertos, ini, fim, par)
+farol = farol_por_sku(saidas, prod, estoque, abertos, ini, fim, par, comp=(comp_ini, comp_fim))
 farol = farol[farol["cod_produto"].isin(skus)]
 sel_farol = [] if mx else st.sidebar.multiselect("Farol", FAROIS, placeholder="Todos")
 if sel_farol:
@@ -148,7 +165,7 @@ else:
 if mx:
     c = st.columns(3)
     c[0].metric("SKUs com saída no período", fmt_num(len(farol)))
-    c[1].metric("Clientes", fmt_num(saidas.loc[saidas["cod_produto"].isin(farol["cod_produto"]), "cliente"].nunique()))
+    c[1].metric("Clientes no período", fmt_num(_clientes_no_periodo(farol["cod_produto"])))
     c[2].metric("Saída média (m²/mês)", _n((farol["media_periodo"] * farol["m2_un"]).sum()))
     (aba_sku,) = st.tabs(["📈 Detalhe do SKU"])
     aba_farol = aba_bobina = None
@@ -180,7 +197,7 @@ if aba_farol is not None:
             "farol": "Farol", "cod_produto": "Cod Prod", "produto": "Desc Prod", "modelo": "Modelo",
             "largura": "Largura", "comprimento": "Fibra", "espessura": "Espessura", "bobina_ideal": "Bobina Ideal",
             "unidade": "UM", "disponivel": "Estoque Disp.", "em_carteira": "Em Carteira",
-            "media_periodo": "Média Período", "media_3m": "Média 3 Meses", "cobertura": "Cobertura (meses)",
+            "media_periodo": "Média Período", "media_comp": "Média Comparativa", "cobertura": "Cobertura (meses)",
             "falta_prevista": "Falta Prevista", "sugestao": "Sugestão Compra", "sugestao_m2": "Sugestão m²",
             "excesso_qtde": "Excesso", "clientes": "Clientes", "ultima_saida": "Última Saída",
         }
@@ -188,7 +205,7 @@ if aba_farol is not None:
         # sem estoque e com saída: já está em falta (a data seria hoje)
         mostrar["Falta Prevista"] = farol["falta_prevista"].map(_data).where(
             ~(farol["disponivel"].le(0) & farol["media_ref"].gt(0)), "JÁ EM FALTA")
-        num = ["Estoque Disp.", "Em Carteira", "Média Período", "Média 3 Meses", "Sugestão Compra", "Sugestão m²",
+        num = ["Estoque Disp.", "Em Carteira", "Média Período", "Média Comparativa", "Sugestão Compra", "Sugestão m²",
                "Excesso"]
         # célula vazia: a tabela do Streamlit escreve "None"; medida sem cadastro vira 0 e aparece em branco
         medidas = ["Largura", "Fibra", "Espessura", "Sugestão m²"]
@@ -285,34 +302,63 @@ with aba_sku:
     if farol.empty:
         st.info("Nenhum SKU com esses filtros.")
     else:
-        rot = dict(zip(farol["cod_produto"], farol["farol"] + "  " + farol["cod_produto"] + " - " + farol["produto"]))
-        cod = st.selectbox("SKU", list(rot), format_func=rot.get)
-        linha = farol[farol["cod_produto"] == cod].iloc[0]
-        serie = serie_mensal(saidas, cod)
+        TODOS = "__todos__"
+        rot = {TODOS: f"Σ Todos os SKUs do filtro, somados ({fmt_num(len(farol))} SKUs)"}
+        rot.update(zip(farol["cod_produto"], farol["farol"] + "  " + farol["cod_produto"] + " - " + farol["produto"]))
+        d1, d2 = st.columns([3, 1])
+        cod = d1.selectbox("SKU", list(rot), format_func=rot.get,
+                           help="'Todos' soma as saídas de todos os SKUs que os filtros da barra lateral deixaram.")
+        todos = cod == TODOS
+        un_linha = "" if todos else (farol.loc[farol["cod_produto"] == cod, "unidade"].iloc[0] or "UM")
+        opcoes_un = ["m²"] if todos else [f"Quantidade ({un_linha})", "m²"]
+        em_m2 = d2.radio("Mostrar em", opcoes_un, horizontal=True, key=f"un_{len(opcoes_un)}",
+                         help="Somando SKUs, só m²: as unidades (peça, rolo, m²) não se somam.") == "m²"
+        codigos = list(farol["cod_produto"]) if todos else [cod]
+        sel = farol[farol["cod_produto"].isin(codigos)]
+        fator = sel["m2_un"].fillna(0.0) if em_m2 else 1.0
+        media_per = float((sel["media_periodo"] * fator).sum())
+        media_cmp = float((sel["media_comp"] * fator).sum())
+        serie = serie_mensal(saidas, codigos, prod, em_m2=em_m2)
         no_periodo = serie["periodo"].between(ini, fim)
+        no_comp = serie["periodo"].between(comp_ini, comp_fim)
+        cores = ["#1f77b4" if p else ("#ff7f0e" if c else "#c7c7c7") for p, c in zip(no_periodo, no_comp)]
+        x = serie["periodo"].map(rotulo_mes)
         fig = go.Figure()
-        fig.add_bar(x=serie["periodo"].map(rotulo_mes), y=serie["qtde"], name="Saída no mês",
-                    marker_color=["#1f77b4" if p else "#c7c7c7" for p in no_periodo])
-        fig.add_scatter(x=serie["periodo"].map(rotulo_mes), y=[linha["media_ref"]] * len(serie), mode="lines",
-                        name="Média usada no farol", line=dict(color="#d62728", dash="dash"))
-        fig.update_layout(height=360, margin=dict(l=10, r=10, t=30, b=10), legend=dict(orientation="h", y=1.12),
-                          yaxis_title=linha["unidade"] or "Qtde", xaxis_type="category")
+        fig.add_bar(x=x, y=serie["qtde"], name="Saída no mês", marker_color=cores)
+        fig.add_scatter(x=x, y=[media_per] * len(serie), mode="lines", name="Média do período",
+                        line=dict(color="#d62728", dash="dash"))
+        fig.add_scatter(x=x, y=[media_cmp] * len(serie), mode="lines", name=f"Média comparativa ({txt_comp})",
+                        line=dict(color="#2ca02c", dash="dot"))
+        fig.update_layout(height=380, margin=dict(l=10, r=10, t=30, b=10), legend=dict(orientation="h", y=1.12),
+                          yaxis_title="m²" if em_m2 else un_linha, xaxis_type="category")
         st.plotly_chart(fig, width="stretch")
+        legenda = ("Barras azuis: período escolhido; laranja: período comparativo fora dele; cinza: fora dos dois. ")
+        sem_m2 = int(sel["m2_un"].isna().sum()) if em_m2 else 0
+        if sem_m2:
+            legenda += f"{sem_m2} SKU(s) sem medida ficam fora do m². "
         if mx:
             m = st.columns(3)
-            m[0].metric("Média do período", _n(linha["media_periodo"]))
-            m[1].metric("Média dos últimos 3 meses", _n(linha["media_3m"]))
-            m[2].metric("Clientes no período", fmt_num(linha["clientes"]))
-            st.caption("Barras em cinza estão fora do período escolhido. Estoque, cobertura e sugestão de compra "
-                       "aparecem quando o estoque do México chegar ao painel.")
+            m[0].metric("Média do período", _n(media_per))
+            m[1].metric(f"Média comparativa ({txt_comp})", _n(media_cmp))
+            m[2].metric("Clientes no período", fmt_num(_clientes_no_periodo(codigos)))
+            st.caption(legenda + "Estoque, cobertura e sugestão de compra aparecem quando o estoque do México "
+                       "chegar ao painel.")
             st.stop()
+        if todos:
+            m = st.columns(4)
+            m[0].metric("Média do período (m²/mês)", _n(media_per))
+            m[1].metric(f"Média comparativa (m²/mês)", _n(media_cmp))
+            m[2].metric("Estoque disponível (m²)", _n((sel["disponivel"].clip(lower=0) * sel["m2_un"].fillna(0)).sum()))
+            m[3].metric("Sugestão de compra (m²)", _n(sel["sugestao_m2"].sum()))
+            st.caption(legenda)
+            st.stop()
+        linha = sel.iloc[0]
         m = st.columns(5)
         m[0].metric("Estoque disponível", _n(linha["disponivel"]))
-        m[1].metric("Média usada", _n(linha["media_ref"]))
+        m[1].metric("Média usada no farol", _n(linha["media_ref"]))
         m[2].metric("Cobertura (meses)", _n(linha["cobertura"], "#,##0.0").strip() or "—")
         em_falta = linha["disponivel"] <= 0 and linha["media_ref"] > 0
         m[3].metric("Falta prevista", "Já em falta" if em_falta else (_data(linha["falta_prevista"]) or "—"))
         m[4].metric("Sugestão de compra", _n(linha["sugestao"]))
-        st.caption(f"Bobina ideal: {linha['bobina_ideal'] or 'não preenchida'}"
-                   f"{' - ' + linha['desc_bobina_ideal'] if linha['desc_bobina_ideal'] else ''}. "
-                   "Barras em cinza estão fora do período escolhido.")
+        st.caption(legenda + f"Bobina ideal: {linha['bobina_ideal'] or 'não preenchida'}"
+                   f"{' - ' + linha['desc_bobina_ideal'] if linha['desc_bobina_ideal'] else ''}.")
