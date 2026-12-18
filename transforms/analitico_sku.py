@@ -26,7 +26,7 @@ class ParametrosFarol:
     seguranca: float = 1.0     # meses de estoque de segurança
     meses_compra: float = 3.0  # quantos meses de consumo cada compra deve cobrir
     excesso: float = 6.0       # acima disso, sobra estoque
-    media: str = "maior"       # "periodo", "3m" ou "maior" (a maior das duas, mais conservadora)
+    media: str = "maior"       # "periodo", "comparativo" ou "maior" (a maior das duas, mais conservadora)
 
 
 def rotulo_mes(p: pd.Period) -> str:
@@ -110,16 +110,19 @@ def saidas_por_cliente(saidas: pd.DataFrame, prod: pd.DataFrame, ini: pd.Period,
 
 def farol_por_sku(saidas: pd.DataFrame, prod: pd.DataFrame, estoque: pd.DataFrame,
                   pedidos_abertos: pd.DataFrame | None, ini: pd.Period, fim: pd.Period,
-                  par: ParametrosFarol, hoje: pd.Timestamp | None = None) -> pd.DataFrame:
+                  par: ParametrosFarol, hoje: pd.Timestamp | None = None,
+                  comp: tuple[pd.Period, pd.Period] | None = None) -> pd.DataFrame:
     """Uma linha por SKU com saída no período ou com estoque: médias, cobertura, farol,
-    data prevista de falta e sugestão de compra (na unidade do SKU e em m²)."""
+    data prevista de falta e sugestão de compra (na unidade do SKU e em m²).
+    comp = período comparativo (mês inicial, mês final), escolhido pelo gerente; sem ele,
+    os últimos 3 meses do período."""
     hoje = (hoje or pd.Timestamp.today()).normalize()
     n_meses = len(pd.period_range(ini, fim, freq="M"))
     s = _no_periodo(saidas, ini, fim)
     total = s.groupby("cod_produto")["qtde"].sum()
-    ini_3m = max(ini, fim - 2)
-    n_3m = len(pd.period_range(ini_3m, fim, freq="M"))
-    total_3m = s[s["periodo"] >= ini_3m].groupby("cod_produto")["qtde"].sum()
+    comp_ini, comp_fim = comp or (max(ini, fim - 2), fim)
+    n_comp = len(pd.period_range(comp_ini, comp_fim, freq="M"))
+    total_comp = _no_periodo(saidas, comp_ini, comp_fim).groupby("cod_produto")["qtde"].sum()
     clientes = s.groupby("cod_produto")["cod_cliente"].nunique()
     ultima = saidas.groupby("cod_produto")["ultima_saida"].max()
     disp = estoque.groupby("cod_produto")["disponivel"].sum()
@@ -131,13 +134,13 @@ def farol_por_sku(saidas: pd.DataFrame, prod: pd.DataFrame, estoque: pd.DataFram
     t["clientes"] = t["cod_produto"].map(clientes).fillna(0).astype(int)
     t["ultima_saida"] = t["cod_produto"].map(ultima)
     t["media_periodo"] = t["saida_periodo"] / n_meses
-    t["media_3m"] = t["cod_produto"].map(total_3m).fillna(0.0) / n_3m
+    t["media_comp"] = t["cod_produto"].map(total_comp).fillna(0.0) / n_comp
     if par.media == "periodo":
         t["media_ref"] = t["media_periodo"]
-    elif par.media == "3m":
-        t["media_ref"] = t["media_3m"]
+    elif par.media == "comparativo":
+        t["media_ref"] = t["media_comp"]
     else:
-        t["media_ref"] = t[["media_periodo", "media_3m"]].max(axis=1)
+        t["media_ref"] = t[["media_periodo", "media_comp"]].max(axis=1)
 
     t["em_carteira"] = 0.0
     if pedidos_abertos is not None and len(pedidos_abertos) and "cod_produto" in pedidos_abertos:
@@ -187,11 +190,17 @@ def compra_por_bobina(farol: pd.DataFrame) -> pd.DataFrame:
     return g[colunas].reset_index(drop=True)
 
 
-def serie_mensal(saidas: pd.DataFrame, cod_produto: str) -> pd.DataFrame:
-    """Saída mês a mês de um SKU (todos os clientes), com zero nos meses sem saída."""
-    s = saidas[saidas["cod_produto"] == cod_produto]
+def serie_mensal(saidas: pd.DataFrame, cod_produto: str | list[str], prod: pd.DataFrame | None = None,
+                 em_m2: bool = False) -> pd.DataFrame:
+    """Saída mês a mês de um SKU ou da soma de vários (todos os clientes), com zero nos meses sem
+    saída. em_m2: converte cada SKU pelo m² de 1 unidade (precisa de prod)."""
+    codigos = [cod_produto] if isinstance(cod_produto, str) else list(cod_produto)
+    s = saidas[saidas["cod_produto"].isin(codigos)]
     meses = meses_disponiveis(saidas)
     if s.empty:
         return pd.DataFrame({"periodo": meses, "qtde": 0.0})
+    if em_m2 and prod is not None:
+        s = s.merge(prod[["cod_produto", "m2_un"]], on="cod_produto", how="left")
+        s = s.assign(qtde=s["qtde"] * s["m2_un"].fillna(0.0))
     s = _no_periodo(s, meses[0], meses[-1]).groupby("periodo")["qtde"].sum()
     return pd.DataFrame({"periodo": meses, "qtde": s.reindex(meses).fillna(0.0).to_numpy()})

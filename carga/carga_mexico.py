@@ -227,6 +227,23 @@ def transformar_mxapp(h: pd.DataFrame, catalogo: pd.DataFrame, depara: pd.DataFr
         mapa = dp.drop_duplicates("codpro").merge(cat[["Producto", "sublinea"]], on="Producto", how="left")
         h = h.drop(columns=["sublinea"]).merge(mapa[["codpro", "Producto", "sublinea"]], on="codpro", how="left")
         h["cod_produto"] = h["Producto"].fillna(h["cod_produto"])  # mesmo SKU do JetAccess
+    # tipo do MxApp ("DURADOT 628") sem sublínea no catálogo (SKU fora do de-para ou fora do catálogo):
+    # usa a sublínea mais comum dos itens do mesmo tipo que têm ("DURADOT 628 1.96"), para o mesmo tipo
+    # não aparecer com dois nomes no painel
+    tipo_mx = h["tipo"].fillna("").astype(str).str.strip().str.upper()
+    com_sub = h["sublinea"].notna() & tipo_mx.ne("")
+    if com_sub.any():
+        de_para_tipo = (h[com_sub].assign(tipo_mx=tipo_mx[com_sub]).groupby("tipo_mx")["sublinea"]
+                        .agg(lambda x: x.value_counts().index[0]))
+        h["sublinea"] = h["sublinea"].fillna(tipo_mx.map(de_para_tipo))
+    sem_de_para = h["cod_produto"].astype(str).str.startswith("MXAPP-")
+    if sem_de_para.any():
+        faltam = (h[sem_de_para].groupby(["codpro", "descpro"], dropna=False).size()
+                  .rename("itens").reset_index())
+        faltam.to_csv(PASTA / "mexico_sem_de_para.csv", index=False, sep=";", encoding="utf-8-sig")
+        log.warning("México: %s códigos do MxApp sem de-para para o JetAccess (%s itens); o histórico deles "
+                    "fica num SKU separado (MXAPP-...). Lista em mexico_sem_de_para.csv: complete o "
+                    "de_para_mxapp_jetaccess.csv.", len(faltam), int(sem_de_para.sum()))
     h["tipo"] = h["sublinea"].fillna(h["tipo"])
     h = h.sort_values("emissao")
     h = pd.merge_asof(h, ptax.sort_values("data"), left_on="emissao", right_on="data", direction="backward")
@@ -248,6 +265,68 @@ def transformar_mxapp(h: pd.DataFrame, catalogo: pd.DataFrame, depara: pd.DataFr
     for c in ("cliente", "representante", "segmento", "familia", "tipo", "produto", "unidade"):
         h[c] = h[c].fillna("NÃO INFORMADO").astype(str).str.strip().str.upper()
     return h[COLUNAS_FATO + ["cod_produto"]]
+
+
+def _palavras(nome: str) -> list[str]:
+    return re.findall(r"[A-Z0-9ÁÉÍÓÚÂÊÔÃÕÇÑÜ]+", str(nome).upper())
+
+
+def _mesmo_cliente(curto: str, longo: str) -> bool:
+    """Nome do JetAccess (curto) dentro do nome do MxApp (longo): cada palavra do curto é uma palavra
+    do longo, ou uma inicial de uma palavra do longo (ex.: "ANA M SILVA" x "ANA MARIA SILVA SA DE CV")."""
+    pc, pl = _palavras(curto), _palavras(longo)
+    if not pc or not pl or pc == pl:
+        return False
+    restantes = list(pl)
+    for w in pc:
+        achou = next((x for x in restantes if x == w or (len(w) == 1 and x.startswith(w))), None)
+        if achou is None:
+            return False
+        restantes.remove(achou)
+    return any(len(w) > 1 for w in pc)
+
+
+def unificar_clientes(hist: pd.DataFrame, nomes_jet: set[str]) -> pd.DataFrame:
+    """O MxApp tem a razão social ("XYZ MEXICO SA DE CV") e o JetAccess o nome curto ("XYZ"): sem isso, o
+    mesmo cliente aparece em duas linhas (histórico numa, atual na outra). Troca o nome do MxApp pelo do
+    JetAccess quando só um nome do JetAccess cabe nele. de_para_clientes_mx.csv (mxapp;jetaccess) manda
+    mais que a regra automática."""
+    if hist is None or hist.empty or not nomes_jet:
+        return hist
+    jet = sorted({str(n).strip().upper() for n in nomes_jet if n and str(n).strip()})
+    mapa: dict[str, str] = {}
+    for nome in sorted(set(hist["cliente"]) - set(jet)):
+        cand = [j for j in jet if _mesmo_cliente(j, nome)]
+        if len(cand) == 1:
+            mapa[nome] = cand[0]
+    manual = sorted(_pasta().glob("de_para_clientes_mx*.csv"))
+    if manual:
+        m = pd.read_csv(manual[-1], dtype=str, sep=None, engine="python")
+        mapa.update({str(a).strip().upper(): str(b).strip().upper()
+                     for a, b in zip(m.iloc[:, 0], m.iloc[:, 1]) if pd.notna(a) and pd.notna(b)})
+    if mapa:
+        log.info("México: %s clientes do MxApp com o nome do JetAccess: %s", len(mapa),
+                 "; ".join(f"{a} -> {b}" for a, b in sorted(mapa.items())))
+    hist = hist.copy()
+    hist["cliente"] = hist["cliente"].replace(mapa)
+    return hist
+
+
+def clientes_jet_no_banco() -> set[str]:
+    """Nomes de cliente de todos os relatórios do JetAccess já gravados (não só o desta carga)."""
+    try:
+        from sqlalchemy import create_engine, text
+        url = os.environ["PAINEL_URL"].strip().strip("'\"")
+        for prefixo in ("postgresql://", "postgres://"):
+            if url.startswith(prefixo):
+                url = "postgresql+psycopg2://" + url[len(prefixo):]
+        with create_engine(url, pool_pre_ping=True).connect() as conn:
+            linhas = conn.execute(text("SELECT DISTINCT cliente FROM fato_vendas WHERE sistema_fonte = 'JETACCESS'"))
+            return {r[0] for r in linhas if r[0]}
+    except Exception as e:  # sem banco (ou no --teste sem PAINEL_URL): usa só o relatório desta carga
+        log.info("México: não li os clientes do JetAccess no banco (%s); uso só os do relatório",
+                 str(e).splitlines()[0][:120])
+        return set()
 
 
 def segmento_por_cliente(jet: pd.DataFrame, hist: pd.DataFrame | None) -> pd.DataFrame:
@@ -407,7 +486,10 @@ def main() -> int:
         depara_arq = sorted(_pasta().glob("de_para_mxapp_jetaccess*.csv"))
         depara = pd.read_csv(depara_arq[-1], dtype=str) if depara_arq else None
         hist = transformar_mxapp(h_bruto, catalogo, depara, ptax) if h_bruto is not None else None
-        fato = segmento_por_cliente(transformar(df, catalogo, ptax, peso), hist)
+        jet = transformar(df, catalogo, ptax, peso)
+        if hist is not None:
+            hist = unificar_clientes(hist, set(jet["cliente"]) | clientes_jet_no_banco())
+        fato = segmento_por_cliente(jet, hist)
         tudo = pd.concat([x for x in (hist, fato) if x is not None])
         resumo = tudo.assign(mes=pd.to_datetime(tudo["emissao"]).dt.strftime("%Y-%m")).groupby("mes").agg(
             itens=("valor_usd", "size"), dolares=("valor_usd", "sum"), reais=("valor_brl", "sum"), m2=("m2", "sum"))
