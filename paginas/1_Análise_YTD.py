@@ -109,9 +109,11 @@ st.plotly_chart(px.bar(t, x="mes", y=col, color="visao",
 st.subheader(f"Faturamento por vendedor ({moeda}) - {f['periodo']}")
 st.caption("Cada venda conta para o vendedor ATUAL do cliente (a carteira de hoje), mesmo que outro "
            "vendedor tenha feito a venda. Quem fez cada venda está na coluna \"Vendedor da venda\" abaixo.")
-t = df_p2.groupby("vendedor_atual", as_index=False)[col].sum().sort_values(col)
-st.plotly_chart(px.bar(t, x=col, y="vendedor_atual", orientation="h",
-                       labels={"vendedor_atual": "", col: moeda}),
+# sem a coluna (servidor ainda com a versão antiga dos módulos em memória): usa o vendedor da venda
+vend = "vendedor_atual" if "vendedor_atual" in df_p2.columns else "representante"
+t = df_p2.groupby(vend, as_index=False)[col].sum().sort_values(col)
+st.plotly_chart(px.bar(t, x=col, y=vend, orientation="h",
+                       labels={vend: "", col: moeda}),
                 width="stretch")
 
 def _ordem_detalhe(colunas) -> list[str]:
