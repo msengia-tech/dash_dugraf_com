@@ -5,7 +5,7 @@ import streamlit as st
 from auth.acesso import origens_permitidas
 from components.filtros import filtros_sidebar
 from components.header import show_header
-from data.loaders import carregar_pedidos, carregar_vendas, usando_demo
+from data.loaders import carregar_pedidos, carregar_vendas, com_vendedor_atual, usando_demo
 
 
 def iniciar_pagina(titulo: str, com_pedidos: bool = False) -> dict:
@@ -35,6 +35,7 @@ def iniciar_pagina(titulo: str, com_pedidos: bool = False) -> dict:
         st.error(f"Não consegui ler o banco do painel: {dica}\n\nDetalhe técnico: `{motivo}`")
         st.stop()
     ped, aviso_ped = carregar_pedidos() if com_pedidos else (None, None)
+    ped = com_vendedor_atual(ped, df)
     f = filtros_sidebar(df, origens, ped)
     f["aviso_pedidos"] = aviso_ped
     f["origens"] = origens

@@ -7,7 +7,7 @@ SELECT
   v.cliente, v.pais_cliente, v.representante, v.segmento,
   v.familia, v.tipo, v.produto,
   v.qtde, v.unidade, v.m2,
-  v.valor_usd, v.valor_brl
+  v.valor_usd, v.valor_brl, v.cod_cliente
 FROM vw_vendas_painel v
 WHERE v.emissao >= DATE '2017-01-01'
   AND NOT EXISTS (

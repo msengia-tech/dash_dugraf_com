@@ -106,16 +106,28 @@ st.plotly_chart(px.bar(t, x="mes", y=col, color="visao",
                        labels={"mes": "Mês", col: moeda, "visao": "Visão"}),
                 width="stretch")
 
-st.subheader(f"Faturamento por representante ({moeda}) - {f['periodo']}")
-t = df_p2.groupby("representante", as_index=False)[col].sum().sort_values(col)
-st.plotly_chart(px.bar(t, x=col, y="representante", orientation="h",
-                       labels={"representante": "", col: moeda}),
+st.subheader(f"Faturamento por vendedor ({moeda}) - {f['periodo']}")
+st.caption("Cada venda conta para o vendedor ATUAL do cliente (a carteira de hoje), mesmo que outro "
+           "vendedor tenha feito a venda. Quem fez cada venda está na coluna \"Vendedor da venda\" abaixo.")
+t = df_p2.groupby("vendedor_atual", as_index=False)[col].sum().sort_values(col)
+st.plotly_chart(px.bar(t, x=col, y="vendedor_atual", orientation="h",
+                       labels={"vendedor_atual": "", col: moeda}),
                 width="stretch")
+
+def _ordem_detalhe(colunas) -> list[str]:
+    """Vendedor atual logo depois do vendedor da venda."""
+    ordem = [c for c in colunas if c != "vendedor_atual"]
+    if "representante" in ordem and "vendedor_atual" in colunas:
+        ordem.insert(ordem.index("representante") + 1, "vendedor_atual")
+    return ordem
+
 
 st.markdown("---")
 st.subheader(f"Dados detalhados - {f['periodo']}")
 st.dataframe(
     df_p2.sort_values("emissao", ascending=False),
     width="stretch", hide_index=True,
-    column_config={"emissao": st.column_config.DateColumn("Emissão", format="DD/MM/YYYY")},
+    column_config={"emissao": st.column_config.DateColumn("Emissão", format="DD/MM/YYYY"),
+                   "representante": "Vendedor da venda", "vendedor_atual": "Vendedor atual"},
+    column_order=_ordem_detalhe(df_p2.columns),
 )

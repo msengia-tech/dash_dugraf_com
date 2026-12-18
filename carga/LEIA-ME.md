@@ -210,3 +210,14 @@ do JetAccess quando só um nome do JetAccess cabe nele, e escreve no `carga.log`
   códigos em `mexico_sem_de_para.csv`: complete o `de_para_mxapp_jetaccess.csv` com eles.
 
 Basta copiar a `carga_mexico.py` nova para `C:\dugraf_carga` e rodar a carga do México.
+
+---
+
+## México: vendedor atual de cada cliente (opcional)
+
+Nas análises de negócio, a venda aparece para o vendedor ATUAL do cliente (no histórico continua quem vendeu).
+Enquanto não houver tabela, o vendedor atual é o da nota mais recente do cliente. Para definir:
+
+1. Crie na pasta `mexico` um arquivo `vendedores_clientes_mx.csv` (ou `.xlsx`) com duas colunas:
+   **cliente** (o nome como está no JetAccess) e **vendedor**.
+2. Rode a carga do México. O `carga.log` diz quantos clientes foram lidos. Para mudar, edite o arquivo e rode de novo.

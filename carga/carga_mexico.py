@@ -362,6 +362,36 @@ def _nomes_jet_no_banco(coluna: str) -> set[str]:
         return set()
 
 
+def ler_vendedores_clientes() -> pd.DataFrame | None:
+    """Vendedor ATUAL de cada cliente do México (tabela do Martinho): vendedores_clientes_mx*.csv ou .xlsx
+    na pasta mexico, com o cliente (nome como no JetAccess) na 1ª coluna e o vendedor na 2ª.
+    Sem o arquivo, o painel usa o vendedor da nota mais recente do cliente."""
+    achados = sorted(_pasta().glob("vendedores_clientes_mx*.csv")) + sorted(_pasta().glob("vendedores_clientes_mx*.xlsx"))
+    if not achados:
+        return None
+    arq = max(achados, key=lambda a: a.stat().st_mtime)
+    t = (pd.read_excel(arq, dtype=str) if arq.suffix.lower() == ".xlsx"
+         else pd.read_csv(arq, dtype=str, sep=None, engine="python", encoding="utf-8-sig"))
+    t = t.iloc[:, :2].set_axis(["cliente", "vendedor"], axis=1).dropna()
+    for c in ("cliente", "vendedor"):
+        t[c] = t[c].astype(str).str.strip().str.upper()
+    t = t[t["cliente"].ne("") & t["vendedor"].ne("")].drop_duplicates("cliente", keep="last")
+    log.info("México: %s clientes com vendedor atual em %s", len(t), arq.name)
+    return t
+
+
+CRIAR_CLIENTES_MX = """
+CREATE TABLE IF NOT EXISTS dim_cliente_mx (
+    cliente text PRIMARY KEY, vendedor text, carregado_em timestamptz DEFAULT now()
+);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
+    GRANT SELECT ON dim_cliente_mx TO painel_leitura;
+  END IF;
+END $$;
+"""
+
+
 def segmento_por_cliente(jet: pd.DataFrame, hist: pd.DataFrame | None) -> pd.DataFrame:
     """O JetAccess não traz o ramo: usa o do mesmo cliente no histórico do MxApp."""
     if hist is None or hist.empty:
@@ -460,7 +490,8 @@ END $$;
 
 
 def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, peso: pd.DataFrame, desde: dt.date, hasta: dt.date,
-           inicio: dt.datetime, produtos: pd.DataFrame | None = None) -> None:
+           inicio: dt.datetime, produtos: pd.DataFrame | None = None,
+           vendedores: pd.DataFrame | None = None) -> None:
     from sqlalchemy import create_engine, text
 
     url = os.environ["PAINEL_URL"].strip().strip("'\"")
@@ -486,6 +517,10 @@ def gravar(fato: pd.DataFrame, hist: pd.DataFrame | None, peso: pd.DataFrame, de
             conn.execute(text("DELETE FROM dim_produto_mx"))
             produtos.to_sql("dim_produto_mx", conn, if_exists="append", index=False, method="multi", chunksize=2000)
         conn.execute(text(MONTAR_SAIDAS_MX))
+        if vendedores is not None and len(vendedores):  # vendedor atual de cada cliente: troca inteira
+            conn.execute(text(CRIAR_CLIENTES_MX))
+            conn.execute(text("DELETE FROM dim_cliente_mx"))
+            vendedores.to_sql("dim_cliente_mx", conn, if_exists="append", index=False, method="multi")
         conn.execute(
             text("INSERT INTO log_carga (fonte, data_ini, linhas, inicio) VALUES ('JETACCESS', :d, :n, :i)"),
             {"d": desde, "n": len(fato), "i": inicio},
@@ -540,7 +575,7 @@ def main() -> int:
             tudo.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
             log.info("TESTE: %s itens salvos em %s (nada foi gravado no banco)", len(tudo), saida)
         else:
-            gravar(fato, hist, peso, desde, hasta, inicio, produtos)
+            gravar(fato, hist, peso, desde, hasta, inicio, produtos, ler_vendedores_clientes())
         return 0
     except SystemExit as e:
         log.error(str(e))
