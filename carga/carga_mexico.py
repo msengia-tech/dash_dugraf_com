@@ -313,6 +313,33 @@ def unificar_clientes(hist: pd.DataFrame, nomes_jet: set[str]) -> pd.DataFrame:
     return hist
 
 
+def corrigir_vendedor_historico(hist: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Correção do vendedor gravado nas notas do MxApp (erro de lançamento do sistema antigo):
+    correcao_vendedor_historico_mx*.csv na pasta mexico, com o cliente (nome como no JetAccess) na 1ª coluna
+    e o vendedor certo na 2ª. Todas as vendas do MxApp desse cliente passam para esse vendedor.
+    O JetAccess não é mexido: lá vale o que está na nota."""
+    achados = sorted(_pasta().glob("correcao_vendedor_historico_mx*.csv"))
+    if hist is None or hist.empty or not achados:
+        return hist
+    t = pd.read_csv(achados[-1], dtype=str, sep=None, engine="python", encoding="utf-8-sig")
+    mapa = {str(a).strip().upper(): str(b).strip().upper()
+            for a, b in zip(t.iloc[:, 0], t.iloc[:, 1]) if pd.notna(a) and pd.notna(b) and str(b).strip()}
+    hist = hist.copy()
+    novo = hist["cliente"].map(mapa)
+    troca = novo.notna() & novo.ne(hist["representante"])
+    if troca.any():
+        resumo = (hist[troca].groupby(["cliente", "representante"]).size().reset_index(name="n")
+                  .assign(txt=lambda d: d["cliente"] + ": " + d["representante"] + " (" + d["n"].astype(str)
+                          + " itens) -> " + d["cliente"].map(mapa)))
+        log.info("México: vendedor corrigido no histórico do MxApp: %s", "; ".join(resumo["txt"]))
+    sem = sorted(set(mapa) - set(hist["cliente"]))
+    if sem:
+        log.warning("México: clientes de %s que não estão no histórico (confira o nome): %s",
+                    achados[-1].name, ", ".join(sem))
+    hist.loc[troca, "representante"] = novo[troca]
+    return hist
+
+
 def _sem_acento(texto) -> str:
     t = unicodedata.normalize("NFKD", str(texto).upper().strip())
     return re.sub(r"\s+", " ", "".join(c for c in t if not unicodedata.combining(c)))
@@ -634,6 +661,7 @@ def main() -> int:
                 cliente=padrao_jetaccess(hist["cliente"], clientes_jet),
                 representante=padrao_jetaccess(hist["representante"], vendedores_jet))
             hist = unificar_clientes(hist, clientes_jet)
+            hist = corrigir_vendedor_historico(hist)
         fato = segmento_por_cliente(jet, hist)
         tudo = pd.concat([x for x in (hist, fato) if x is not None])
         resumo = tudo.assign(mes=pd.to_datetime(tudo["emissao"]).dt.strftime("%Y-%m")).groupby("mes").agg(

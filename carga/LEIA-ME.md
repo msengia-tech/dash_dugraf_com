@@ -230,3 +230,10 @@ Nas análises de negócio, a venda aparece para o vendedor ATUAL do cliente (no 
    `mexico`, com **cliente** e **vendedor**; ele manda mais que o relatório.
 
 Sem nenhum dos dois arquivos, o vendedor atual é o da nota mais recente do cliente.
+
+### Corrigir o vendedor do histórico do MxApp
+
+Quando o MxApp gravou a venda no vendedor errado (o cliente sempre foi de outra pessoa), crie na pasta `mexico`
+o arquivo `correcao_vendedor_historico_mx.csv` com **cliente** (nome como no JetAccess) e **vendedor** (o certo).
+Todas as vendas do MxApp desse cliente passam para esse vendedor; o JetAccess não é mexido. O `carga.log` lista
+o que foi trocado e avisa se algum nome do arquivo não existe no histórico.
