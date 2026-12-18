@@ -89,7 +89,7 @@ Duas visões (`data/vendedor_atual.py`):
 - **Histórico** (Dados detalhados): o vendedor que fez cada venda (coluna "Vendedor da venda"), com o vendedor atual ao lado.
 - **Análise de negócio** (filtro de vendedor, faturamento por vendedor, carteira de pedidos): o **vendedor atual** do cliente.
   Brasil: o do cadastro do cliente no Senior (pelo código; no histórico do SII, pelo nome).
-  México: o da tabela `dim_cliente_mx` (arquivo `vendedores_clientes_mx` na pasta da carga); sem ela, o da nota mais recente.
+  México: o da tabela `dim_cliente_mx` (cadastro de clientes do JetAccess, `rpt_clients_report`, que também liga o histórico do MxApp pelo RFC; `vendedores_clientes_mx` corrige); sem ela, o da nota mais recente.
 
 ## Modo de teste
 

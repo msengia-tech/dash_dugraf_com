@@ -362,28 +362,96 @@ def _nomes_jet_no_banco(coluna: str) -> set[str]:
         return set()
 
 
-def ler_vendedores_clientes() -> pd.DataFrame | None:
-    """Vendedor ATUAL de cada cliente do México (tabela do Martinho): vendedores_clientes_mx*.csv ou .xlsx
-    na pasta mexico, com o cliente (nome como no JetAccess) na 1ª coluna e o vendedor na 2ª.
-    Sem o arquivo, o painel usa o vendedor da nota mais recente do cliente."""
-    achados = sorted(_pasta().glob("vendedores_clientes_mx*.csv")) + sorted(_pasta().glob("vendedores_clientes_mx*.xlsx"))
+RFC_GENERICOS = ("XEXX", "XAXX")  # RFC genérico de cliente estrangeiro / público em geral: não identifica
+
+
+def ler_cadastro_clientes() -> pd.DataFrame | None:
+    """Cadastro de clientes do JetAccess (rpt_clients_report.xlsx, o mais novo da pasta mexico):
+    Cliente (nome curto, o mesmo das notas), Compañía (razão social), Vendedor (o atual) e RFC."""
+    achados = [p for p in _pasta().glob("*clients_report*") if p.suffix.lower() in (".xls", ".xlsx")]
     if not achados:
         return None
     arq = max(achados, key=lambda a: a.stat().st_mtime)
-    t = (pd.read_excel(arq, dtype=str) if arq.suffix.lower() == ".xlsx"
-         else pd.read_csv(arq, dtype=str, sep=None, engine="python", encoding="utf-8-sig"))
-    t = t.iloc[:, :2].set_axis(["cliente", "vendedor"], axis=1).dropna()
-    for c in ("cliente", "vendedor"):
-        t[c] = t[c].astype(str).str.strip().str.upper()
-    t = t[t["cliente"].ne("") & t["vendedor"].ne("")].drop_duplicates("cliente", keep="last")
-    log.info("México: %s clientes com vendedor atual em %s", len(t), arq.name)
+    c = pd.read_excel(arq, dtype=str)
+    col = {str(k).strip().lower(): k for k in c.columns}
+    falta = [k for k in ("cliente", "vendedor", "rfc") if k not in col]
+    if falta:
+        log.warning("México: %s sem as colunas %s; cadastro de clientes ignorado", arq.name, ", ".join(falta))
+        return None
+    t = pd.DataFrame({
+        "cliente": c[col["cliente"]], "vendedor": c[col["vendedor"]], "rfc": c[col["rfc"]],
+        "razao_social": c[col["compañía"]] if "compañía" in col else None,
+    })
+    for k in t.columns:
+        t[k] = t[k].astype("string").str.strip().str.upper().replace("", pd.NA)
+    sem = t["vendedor"].isna() | t["vendedor"].str.contains("ACTUALIZAR", na=False)
+    if sem.any():
+        log.info("México: clientes sem vendedor no cadastro (fica o da última nota): %s",
+                 ", ".join(t.loc[sem, "cliente"].dropna()))
+    t.loc[sem, "vendedor"] = pd.NA
+    t = t.dropna(subset=["cliente"]).drop_duplicates("cliente", keep="last")
+    log.info("México: %s clientes no cadastro %s", len(t), arq.name)
     return t
+
+
+def nomes_por_rfc(h: pd.DataFrame, cadastro: pd.DataFrame | None) -> pd.DataFrame:
+    """Histórico do MxApp com o nome do cliente do JetAccess, pelo RFC (mais seguro que comparar nomes:
+    "EMPRESA XYZ SA DE CV" no MxApp -> "XYZ" no JetAccess). RFC genérico ou repetido no cadastro não serve."""
+    if h is None or cadastro is None or "rfc_cli" not in h:
+        return h
+    cad = cadastro.dropna(subset=["rfc"])
+    cad = cad[~cad["rfc"].str.startswith(RFC_GENERICOS)].drop_duplicates("rfc", keep=False)
+    mapa = cad.set_index("rfc")["cliente"]
+    rfc = h["rfc_cli"].astype("string").str.strip().str.upper()
+    novo = rfc.map(mapa)
+    h = h.copy()
+    antes = h["nom_cli"].astype("string").str.strip().str.upper()
+    trocas = sorted({(a, b) for a, b in zip(antes.fillna("(sem nome)"), novo) if pd.notna(b) and a != b})
+    if trocas:
+        log.info("México: %s clientes do MxApp com o nome do JetAccess pelo RFC: %s", len(trocas),
+                 "; ".join(f"{a} -> {b}" for a, b in trocas))
+    h["nom_cli"] = novo.astype("object").fillna(h["nom_cli"])
+    return h
+
+
+def ler_vendedores_clientes(cadastro: pd.DataFrame | None = None,
+                            vendedores_jet: set[str] | None = None) -> pd.DataFrame | None:
+    """Vendedor ATUAL de cada cliente do México: o do cadastro de clientes do JetAccess
+    (rpt_clients_report.xlsx) e, mandando mais que ele, vendedores_clientes_mx*.csv ou .xlsx (cliente na
+    1ª coluna, vendedor na 2ª). Sem nenhum dos dois, o painel usa o vendedor da nota mais recente."""
+    partes = []
+    if cadastro is not None:
+        partes.append(cadastro.dropna(subset=["vendedor"]))
+    achados = sorted(_pasta().glob("vendedores_clientes_mx*.csv")) + sorted(_pasta().glob("vendedores_clientes_mx*.xlsx"))
+    if achados:
+        arq = max(achados, key=lambda a: a.stat().st_mtime)
+        t = (pd.read_excel(arq, dtype=str) if arq.suffix.lower() == ".xlsx"
+             else pd.read_csv(arq, dtype=str, sep=None, engine="python", encoding="utf-8-sig"))
+        t = t.iloc[:, :2].set_axis(["cliente", "vendedor"], axis=1).dropna()
+        for c in ("cliente", "vendedor"):
+            t[c] = t[c].astype(str).str.strip().str.upper()
+        t = t[t["cliente"].ne("") & t["vendedor"].ne("")]
+        log.info("México: %s clientes com vendedor em %s (manda mais que o cadastro)", len(t), arq.name)
+        partes.append(t)
+    if not partes:
+        return None
+    t = pd.concat(partes, ignore_index=True)
+    for c in ("rfc", "razao_social"):
+        if c not in t:
+            t[c] = pd.NA
+    t = t.groupby("cliente", as_index=False).agg(  # a tabela manual (última) manda no vendedor
+        vendedor=("vendedor", "last"), rfc=("rfc", "first"), razao_social=("razao_social", "first"))
+    t["vendedor"] = padrao_jetaccess(t["vendedor"].astype("object"), vendedores_jet or set())
+    log.info("México: %s clientes com vendedor atual", len(t))
+    return t[["cliente", "vendedor", "rfc", "razao_social"]]
 
 
 CRIAR_CLIENTES_MX = """
 CREATE TABLE IF NOT EXISTS dim_cliente_mx (
     cliente text PRIMARY KEY, vendedor text, carregado_em timestamptz DEFAULT now()
 );
+ALTER TABLE dim_cliente_mx ADD COLUMN IF NOT EXISTS rfc text;
+ALTER TABLE dim_cliente_mx ADD COLUMN IF NOT EXISTS razao_social text;
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'painel_leitura') THEN
     GRANT SELECT ON dim_cliente_mx TO painel_leitura;
@@ -546,6 +614,8 @@ def main() -> int:
         desde = desde or fechas.min().date()
         hasta = hasta or fechas.max().date()
         h_bruto = ler_historico_mxapp()
+        cadastro = ler_cadastro_clientes()
+        h_bruto = nomes_por_rfc(h_bruto, cadastro)
         ini_ptax = desde
         if h_bruto is not None:
             ini_ptax = min(desde, pd.to_datetime(h_bruto["data_fatura"], dayfirst=True).min().date())
@@ -555,12 +625,14 @@ def main() -> int:
         depara = pd.read_csv(depara_arq[-1], dtype=str) if depara_arq else None
         hist = transformar_mxapp(h_bruto, catalogo, depara, ptax) if h_bruto is not None else None
         jet = transformar(df, catalogo, ptax, peso)
+        vendedores_jet = set(jet["representante"]) | vendedores_jet_no_banco()
         if hist is not None:
             clientes_jet = set(jet["cliente"]) | clientes_jet_no_banco()
+            if cadastro is not None:
+                clientes_jet |= set(cadastro["cliente"].dropna())
             hist = hist.assign(
                 cliente=padrao_jetaccess(hist["cliente"], clientes_jet),
-                representante=padrao_jetaccess(hist["representante"],
-                                               set(jet["representante"]) | vendedores_jet_no_banco()))
+                representante=padrao_jetaccess(hist["representante"], vendedores_jet))
             hist = unificar_clientes(hist, clientes_jet)
         fato = segmento_por_cliente(jet, hist)
         tudo = pd.concat([x for x in (hist, fato) if x is not None])
@@ -570,12 +642,15 @@ def main() -> int:
         produtos = cadastro_produtos_mx(catalogo, tudo)
         com_m2 = (produtos["largura"].notna() & produtos["comprimento"].notna()) | produtos["m2_un"].notna()
         log.info("México: %s SKUs no cadastro do Analítico de SKU (%s com m²)", len(produtos), int(com_m2.sum()))
+        vendedores = ler_vendedores_clientes(cadastro, vendedores_jet)
         if a.teste:
+            if vendedores is not None:
+                vendedores.to_csv(PASTA / "teste_vendedores_mx.csv", index=False, sep=";", encoding="utf-8-sig")
             saida = PASTA / "teste_mexico.csv"
             tudo.to_csv(saida, index=False, sep=";", decimal=",", encoding="utf-8-sig")
             log.info("TESTE: %s itens salvos em %s (nada foi gravado no banco)", len(tudo), saida)
         else:
-            gravar(fato, hist, peso, desde, hasta, inicio, produtos, ler_vendedores_clientes())
+            gravar(fato, hist, peso, desde, hasta, inicio, produtos, vendedores)
         return 0
     except SystemExit as e:
         log.error(str(e))
